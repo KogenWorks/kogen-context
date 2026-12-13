@@ -392,7 +392,11 @@ fn is_definition(extension: &str, before: &str, after: &str) -> bool {
         } else {
             let keyword = &head[word_start..];
             DEFINITION_KEYWORDS.contains(&keyword)
-                || (matches!(extension, "ex" | "exs") && matches!(keyword, "defp" | "defmodule"))
+                || (matches!(extension, "ex" | "exs")
+                    && matches!(
+                        keyword,
+                        "defp" | "defmodule" | "defmacro" | "defmacrop" | "defguard" | "defguardp"
+                    ))
         }
         && !after.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
 }
@@ -1095,7 +1099,14 @@ mod tests {
             assert_eq!(kind(extension, "fun spin()", "spin"), LineKind::Definition);
         }
         for extension in ["ex", "exs"] {
-            for keyword in ["defp", "defmodule"] {
+            for keyword in [
+                "defp",
+                "defmodule",
+                "defmacro",
+                "defmacrop",
+                "defguard",
+                "defguardp",
+            ] {
                 let line = format!("{keyword} spin");
                 assert_eq!(
                     kind(extension, &line, "spin"),
@@ -1117,7 +1128,14 @@ mod tests {
             }
         }
         for extension in ["go", "py"] {
-            for keyword in ["defp", "defmodule"] {
+            for keyword in [
+                "defp",
+                "defmodule",
+                "defmacro",
+                "defmacrop",
+                "defguard",
+                "defguardp",
+            ] {
                 let line = format!("{keyword} spin");
                 assert_eq!(
                     kind(extension, &line, "spin"),
