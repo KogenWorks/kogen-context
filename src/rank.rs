@@ -149,7 +149,7 @@ fn line_kind(
         })
         || (marker != "#"
             && ((trimmed.starts_with('*')
-                && state != Scan::GoRaw
+                && !matches!(state, Scan::GoRaw | Scan::RustRaw(_) | Scan::Template)
                 && !(state == Scan::Block && trimmed.starts_with("*/"))
                 && !is_dereference_assignment(trimmed))
                 || scan_line(before, marker, extension, state).0))
@@ -210,6 +210,8 @@ enum Scan {
     Code,
     Block,
     GoRaw,
+    RustRaw(usize),
+    Template,
 }
 
 fn scan_line(text: &str, marker: &str, extension: &str, mut state: Scan) -> (bool, Scan) {
@@ -222,7 +224,6 @@ fn scan_line(text: &str, marker: &str, extension: &str, mut state: Scan) -> (boo
     let mut chars = text.char_indices().peekable();
     let mut quote = None;
     let mut escaped = false;
-    let mut raw_hashes = None;
     while let Some((index, c)) = chars.next() {
         let rest = &text[index..];
         if state == Scan::Block {
@@ -234,7 +235,7 @@ fn scan_line(text: &str, marker: &str, extension: &str, mut state: Scan) -> (boo
             if c == '`' {
                 state = Scan::Code;
             }
-        } else if let Some(hashes) = raw_hashes {
+        } else if let Scan::RustRaw(hashes) = state {
             if c == '"'
                 && rest.as_bytes()[1..].iter().take(hashes).all(|&b| b == b'#')
                 && rest.len() > hashes
@@ -242,7 +243,15 @@ fn scan_line(text: &str, marker: &str, extension: &str, mut state: Scan) -> (boo
                 for _ in 0..hashes {
                     chars.next();
                 }
-                raw_hashes = None;
+                state = Scan::Code;
+            }
+        } else if state == Scan::Template {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '`' {
+                state = Scan::Code;
             }
         } else if let Some(delimiter) = quote {
             if escaped {
@@ -270,13 +279,15 @@ fn scan_line(text: &str, marker: &str, extension: &str, mut state: Scan) -> (boo
             for _ in 1..opener_len {
                 chars.next();
             }
-            raw_hashes = Some(hashes);
+            state = Scan::RustRaw(hashes);
         } else if extension == "go" && rest.starts_with("'`'") {
             chars.next();
             chars.next();
         } else if extension == "go" && c == '`' {
             state = Scan::GoRaw;
-        } else if c == '"' || (template && matches!(c, '`' | '\'')) {
+        } else if template && c == '`' {
+            state = Scan::Template;
+        } else if c == '"' || (template && c == '\'') {
             quote = Some(c);
         } else if rest.starts_with(marker) || (php && c == '#') {
             return (true, Scan::Code);
@@ -875,6 +886,50 @@ mod tests {
         assert!(scan_line("const s = `/*`;", "//", "js", Scan::Code).1 == Scan::Code);
         assert!(scan_line("/* // comment", "//", "go", Scan::Code).1 == Scan::Block);
         assert!(scan_line("// /* comment", "//", "go", Scan::Code).1 == Scan::Code);
+    }
+
+    #[test]
+    fn multiline_rust_and_template_literals() {
+        for (extension, opener, close) in [
+            ("rs", "let s = r##\"a", "b\"##; // spin"),
+            ("js", "let s = `a", "b`; // spin"),
+            ("mjs", "let s = `a", "b`; // spin"),
+            ("cjs", "let s = `a", "b`; // spin"),
+            ("jsx", "let s = `a", "b`; // spin"),
+            ("ts", "let s = `a", "b`; // spin"),
+            ("mts", "let s = `a", "b`; // spin"),
+            ("cts", "let s = `a", "b`; // spin"),
+            ("tsx", "let s = `a", "b`; // spin"),
+        ] {
+            let state = scan_line(opener, "//", extension, Scan::Code).1;
+            for inside in ["b // spin", " * spin"] {
+                assert_eq!(
+                    line_kind(
+                        extension,
+                        inside,
+                        inside.find("spin").unwrap(),
+                        4,
+                        None,
+                        state
+                    ),
+                    LineKind::Reference,
+                    "{extension}: {inside}"
+                );
+            }
+            assert_eq!(
+                line_kind(
+                    extension,
+                    close,
+                    close.find("spin").unwrap(),
+                    4,
+                    None,
+                    state
+                ),
+                LineKind::Comment,
+                "{extension}"
+            );
+            assert!(scan_line(close, "//", extension, state).1 == Scan::Code);
+        }
     }
 
     #[test]
