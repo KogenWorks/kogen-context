@@ -258,7 +258,7 @@ fn in_comment(text: &str, marker: &str, php: bool, rust: bool, template: bool) -
                 chars.next();
             }
             raw_hashes = Some(hashes);
-        } else if c == '"' || (template && c == '`') {
+        } else if c == '"' || (template && matches!(c, '`' | '\'')) {
             quote = Some(c);
         } else if rest.starts_with(marker) || (php && c == '#') {
             return true;
@@ -647,6 +647,8 @@ mod tests {
         );
         for extension in ["js", "mjs", "cjs", "jsx", "ts", "mts", "cts", "tsx"] {
             for line in [
+                "const s = 'https://example.test'; spin",
+                r"const s = 'it\'s // spin';",
                 "const s = `a // spin`;",
                 "const s = `a // spin",
                 r"const s = `a \` // spin`;",
@@ -659,6 +661,22 @@ mod tests {
                 );
             }
             assert_eq!(
+                kind(
+                    extension,
+                    "const s = 'https://example.test'; spin()",
+                    "spin"
+                ),
+                LineKind::Call
+            );
+            assert_eq!(
+                kind(extension, r"const s = 'a\\'; // spin", "spin"),
+                LineKind::Comment
+            );
+            assert_eq!(
+                kind(extension, "const s = '//'; // spin", "spin"),
+                LineKind::Comment
+            );
+            assert_eq!(
                 kind(extension, "const s = `//`; // spin", "spin"),
                 LineKind::Comment
             );
@@ -667,6 +685,7 @@ mod tests {
                 LineKind::Comment
             );
         }
+        assert_eq!(kind("go", "x := 'a // spin", "spin"), LineKind::Comment);
         assert_eq!(kind("go", "x := `a // spin`", "spin"), LineKind::Comment);
         assert_eq!(kind("php", "$x = ' # spin", "spin"), LineKind::Comment);
         assert_eq!(kind("lua", "x = ' -- spin", "spin"), LineKind::Comment);
