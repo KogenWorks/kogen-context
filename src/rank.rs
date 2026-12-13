@@ -343,7 +343,9 @@ fn is_definition(extension: &str, before: &str, after: &str) -> bool {
         && if receiver {
             &head[word_start..] == "func"
         } else {
-            DEFINITION_KEYWORDS.contains(&&head[word_start..])
+            let keyword = &head[word_start..];
+            DEFINITION_KEYWORDS.contains(&keyword)
+                || (matches!(extension, "ex" | "exs") && matches!(keyword, "defp" | "defmodule"))
         }
         && !after.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
 }
@@ -897,6 +899,38 @@ mod tests {
         }
         for extension in ["kt", "kts"] {
             assert_eq!(kind(extension, "fun spin()", "spin"), LineKind::Definition);
+        }
+        for extension in ["ex", "exs"] {
+            for keyword in ["defp", "defmodule"] {
+                let line = format!("{keyword} spin");
+                assert_eq!(
+                    kind(extension, &line, "spin"),
+                    LineKind::Definition,
+                    "{extension}: {line}"
+                );
+                let longer_keyword = format!("x{keyword} spin");
+                assert_eq!(
+                    kind(extension, &longer_keyword, "spin"),
+                    LineKind::Reference,
+                    "{extension}: {longer_keyword}"
+                );
+                let longer_name = format!("{keyword} spin_all");
+                assert_eq!(
+                    kind(extension, &longer_name, "spin"),
+                    LineKind::Reference,
+                    "{extension}: {longer_name}"
+                );
+            }
+        }
+        for extension in ["go", "py"] {
+            for keyword in ["defp", "defmodule"] {
+                let line = format!("{keyword} spin");
+                assert_eq!(
+                    kind(extension, &line, "spin"),
+                    LineKind::Reference,
+                    "{extension}: {line}"
+                );
+            }
         }
         for keyword in DEFINITION_KEYWORDS {
             let line = format!("{keyword} spin;");
