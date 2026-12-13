@@ -134,7 +134,7 @@ fn line_kind(
     at: usize,
     literal_len: usize,
     mut python_quote: Option<u8>,
-    block: bool,
+    state: Scan,
 ) -> LineKind {
     let before = &line[..at];
     let after = &line[at + literal_len..];
@@ -149,9 +149,10 @@ fn line_kind(
         })
         || (marker != "#"
             && ((trimmed.starts_with('*')
-                && !(block && trimmed.starts_with("*/"))
+                && state != Scan::GoRaw
+                && !(state == Scan::Block && trimmed.starts_with("*/"))
                 && !is_dereference_assignment(trimmed))
-                || scan_line(before, marker, extension, block).0))
+                || scan_line(before, marker, extension, state).0))
     {
         return LineKind::Comment;
     }
@@ -204,7 +205,14 @@ fn python_comment(text: &str, triple: &mut Option<u8>) -> bool {
     false
 }
 
-fn scan_line(text: &str, marker: &str, extension: &str, mut block: bool) -> (bool, bool) {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scan {
+    Code,
+    Block,
+    GoRaw,
+}
+
+fn scan_line(text: &str, marker: &str, extension: &str, mut state: Scan) -> (bool, Scan) {
     let php = extension == "php";
     let rust = extension == "rs";
     let template = matches!(
@@ -217,10 +225,14 @@ fn scan_line(text: &str, marker: &str, extension: &str, mut block: bool) -> (boo
     let mut raw_hashes = None;
     while let Some((index, c)) = chars.next() {
         let rest = &text[index..];
-        if block {
+        if state == Scan::Block {
             if rest.starts_with("*/") {
-                block = false;
+                state = Scan::Code;
                 chars.next();
+            }
+        } else if state == Scan::GoRaw {
+            if c == '`' {
+                state = Scan::Code;
             }
         } else if let Some(hashes) = raw_hashes {
             if c == '"'
@@ -259,16 +271,21 @@ fn scan_line(text: &str, marker: &str, extension: &str, mut block: bool) -> (boo
                 chars.next();
             }
             raw_hashes = Some(hashes);
+        } else if extension == "go" && rest.starts_with("'`'") {
+            chars.next();
+            chars.next();
+        } else if extension == "go" && c == '`' {
+            state = Scan::GoRaw;
         } else if c == '"' || (template && matches!(c, '`' | '\'')) {
             quote = Some(c);
         } else if rest.starts_with(marker) || (php && c == '#') {
-            return (true, false);
+            return (true, Scan::Code);
         } else if rest.starts_with("/*") {
-            block = true;
+            state = Scan::Block;
             chars.next();
         }
     }
-    (block, block)
+    (state == Scan::Block, state)
 }
 
 fn is_dereference_assignment(trimmed: &str) -> bool {
@@ -352,12 +369,12 @@ fn tier_of_line(
     at: usize,
     literal_len: usize,
     python_quote: Option<u8>,
-    block: bool,
+    state: Scan,
 ) -> u8 {
     let kind = if info.class == FileClass::Other {
         LineKind::Reference
     } else {
-        line_kind(&info.extension, line, at, literal_len, python_quote, block)
+        line_kind(&info.extension, line, at, literal_len, python_quote, state)
     };
     tier(info.class, kind)
 }
@@ -405,7 +422,7 @@ pub fn find_ranked_matches(
         let extension = extension_of(rel).unwrap_or_default();
         let python = matches!(extension.as_str(), "py" | "pyi");
         let marker = comment_marker(&extension);
-        let mut block = false;
+        let mut state = Scan::Code;
         let mut preceding = content.split_inclusive('\n');
         let mut scanned = 0;
         let mut python_quote = None;
@@ -419,7 +436,7 @@ pub fn find_ranked_matches(
                         if python {
                             python_comment(previous, &mut python_quote);
                         } else {
-                            block = scan_line(previous, marker, &extension, block).1;
+                            state = scan_line(previous, marker, &extension, state).1;
                         }
                     }
                     scanned += 1;
@@ -431,7 +448,7 @@ pub fn find_ranked_matches(
             });
             let column = column_of(line, literal).unwrap_or(1);
             candidates.push(Candidate {
-                tier: tier_of_line(info, line, at, literal.len(), python_quote, block),
+                tier: tier_of_line(info, line, at, literal.len(), python_quote, state),
                 file,
                 line: number,
                 json: format!(
@@ -462,7 +479,7 @@ mod tests {
     fn tier_in(rel: &str, lines: &[&str], line: &str, literal: &str) -> u8 {
         let info = file_info(rel, lines);
         let at = line.find(literal).unwrap();
-        tier_of_line(&info, line, at, literal.len(), None, false)
+        tier_of_line(&info, line, at, literal.len(), None, Scan::Code)
     }
 
     fn class(rel: &str, lines: &[&str]) -> FileClass {
@@ -476,7 +493,7 @@ mod tests {
             line.find(literal).unwrap(),
             literal.len(),
             None,
-            false,
+            Scan::Code,
         )
     }
 
@@ -560,7 +577,7 @@ mod tests {
                 let mut state = None;
                 assert!(!python_comment(&format!("s = {delimiter}\n"), &mut state));
                 assert_eq!(
-                    line_kind(extension, "# spin", 2, 4, state, false),
+                    line_kind(extension, "# spin", 2, 4, state, Scan::Code),
                     LineKind::Reference
                 );
                 let close = format!("{delimiter} # spin");
@@ -571,13 +588,13 @@ mod tests {
                         close.find("spin").unwrap(),
                         4,
                         state,
-                        false
+                        Scan::Code
                     ),
                     LineKind::Comment
                 );
                 python_comment(&close, &mut state);
                 assert_eq!(
-                    line_kind(extension, "# spin", 2, 4, state, false),
+                    line_kind(extension, "# spin", 2, 4, state, Scan::Code),
                     LineKind::Comment
                 );
                 let same = format!("s = {delimiter} # spin {delimiter}");
@@ -587,23 +604,23 @@ mod tests {
             python_comment("# \"\"\"\n", &mut state);
             python_comment("x = '\"\"\"'\n", &mut state);
             assert_eq!(
-                line_kind(extension, "# spin", 2, 4, state, false),
+                line_kind(extension, "# spin", 2, 4, state, Scan::Code),
                 LineKind::Comment
             );
             python_comment("s = \"\"\"\n", &mut state);
             python_comment("\\\"\"\"\n", &mut state);
             assert_eq!(
-                line_kind(extension, "# spin", 2, 4, state, false),
+                line_kind(extension, "# spin", 2, 4, state, Scan::Code),
                 LineKind::Reference
             );
             python_comment("'''\n", &mut state);
             assert_eq!(
-                line_kind(extension, "# spin", 2, 4, state, false),
+                line_kind(extension, "# spin", 2, 4, state, Scan::Code),
                 LineKind::Reference
             );
         }
         assert_eq!(
-            line_kind("rb", "# spin", 2, 4, Some(b'"'), false),
+            line_kind("rb", "# spin", 2, 4, Some(b'"'), Scan::Code),
             LineKind::Comment
         );
         assert_eq!(kind("go", "// spin", "spin"), LineKind::Comment);
@@ -711,7 +728,34 @@ mod tests {
             );
         }
         assert_eq!(kind("go", "x := 'a // spin", "spin"), LineKind::Comment);
-        assert_eq!(kind("go", "x := `a // spin`", "spin"), LineKind::Comment);
+        assert_eq!(kind("go", "x := `a // spin`", "spin"), LineKind::Reference);
+        assert_eq!(kind("go", "f(`/*`); spin()", "spin"), LineKind::Call);
+        assert_eq!(kind("go", "f(`x`); // spin", "spin"), LineKind::Comment);
+        assert_eq!(kind("go", "f(`x`); /* spin", "spin"), LineKind::Comment);
+        assert_eq!(kind("go", "f(`x\\`) // spin", "spin"), LineKind::Comment);
+        assert_eq!(kind("go", "x := '`'; // spin", "spin"), LineKind::Comment);
+        let raw = scan_line("x := `", "//", "go", Scan::Code).1;
+        for line in ["// spin", "* spin", "/* spin"] {
+            assert_eq!(
+                line_kind("go", line, line.find("spin").unwrap(), 4, None, raw),
+                LineKind::Reference
+            );
+        }
+        for (line, expected) in [
+            ("`; spin()", LineKind::Call),
+            ("`; // spin", LineKind::Comment),
+            ("`; /* spin", LineKind::Comment),
+        ] {
+            assert_eq!(
+                line_kind("go", line, line.find("spin").unwrap(), 4, None, raw),
+                expected
+            );
+        }
+        let block = scan_line("`; /* start", "//", "go", raw).1;
+        assert_eq!(
+            line_kind("go", "spin", 0, 4, None, block),
+            LineKind::Comment
+        );
         assert_eq!(kind("php", "$x = ' # spin", "spin"), LineKind::Comment);
         assert_eq!(kind("lua", "x = ' -- spin", "spin"), LineKind::Comment);
         assert_eq!(
@@ -773,10 +817,10 @@ mod tests {
             .filter(|e| comment_marker(e) != "#")
         {
             let marker = comment_marker(extension);
-            let mut block = scan_line("/* start", marker, extension, false).1;
-            assert!(block, "{extension}");
+            let mut block = scan_line("/* start", marker, extension, Scan::Code).1;
+            assert!(block == Scan::Block, "{extension}");
             block = scan_line("// still inside", marker, extension, block).1;
-            assert!(block, "{extension}");
+            assert!(block == Scan::Block, "{extension}");
             let inside = "func spin()";
             assert_eq!(
                 line_kind(extension, inside, 5, 4, None, block),
@@ -796,9 +840,12 @@ mod tests {
                 LineKind::Definition,
                 "{extension}"
             );
-            assert!(!scan_line(close, marker, extension, block).1, "{extension}");
             assert!(
-                !scan_line("x = \"/*\"", marker, extension, false).1,
+                scan_line(close, marker, extension, block).1 == Scan::Code,
+                "{extension}"
+            );
+            assert!(
+                scan_line("x = \"/*\"", marker, extension, Scan::Code).1 == Scan::Code,
                 "{extension}"
             );
             for line in ["*out = spin()", "*_out= spin()", "*(out.ptr) = spin()"] {
@@ -822,10 +869,10 @@ mod tests {
                 );
             }
         }
-        assert!(!scan_line("let s = r#\"/*\"#;", "//", "rs", false).1);
-        assert!(!scan_line("const s = `/*`;", "//", "js", false).1);
-        assert!(scan_line("/* // comment", "//", "go", false).1);
-        assert!(!scan_line("// /* comment", "//", "go", false).1);
+        assert!(scan_line("let s = r#\"/*\"#;", "//", "rs", Scan::Code).1 == Scan::Code);
+        assert!(scan_line("const s = `/*`;", "//", "js", Scan::Code).1 == Scan::Code);
+        assert!(scan_line("/* // comment", "//", "go", Scan::Code).1 == Scan::Block);
+        assert!(scan_line("// /* comment", "//", "go", Scan::Code).1 == Scan::Code);
     }
 
     #[test]
