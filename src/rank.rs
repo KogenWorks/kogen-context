@@ -145,7 +145,7 @@ fn line_kind(
         && if matches!(extension, "py" | "pyi") {
             python_comment(before, &mut python_quote)
         } else {
-            has_marker_outside_string(before, marker, true)
+            has_marker_outside_string(before, marker, matches!(extension, "sh" | "bash" | "zsh"))
         })
         || (marker != "#"
             && ((trimmed.starts_with('*')
@@ -309,7 +309,7 @@ fn is_dereference_assignment(trimmed: &str) -> bool {
 
 /// Whether `marker` occurs outside a quoted string. Backslashes escape the
 /// following character inside either enabled kind of string.
-fn has_marker_outside_string(text: &str, marker: &str, single_quotes: bool) -> bool {
+fn has_marker_outside_string(text: &str, marker: &str, shell: bool) -> bool {
     let mut quote = None;
     let mut escaped = false;
     for (index, c) in text.char_indices() {
@@ -321,9 +321,14 @@ fn has_marker_outside_string(text: &str, marker: &str, single_quotes: bool) -> b
             } else if c == delimiter {
                 quote = None;
             }
-        } else if c == '"' || (single_quotes && c == '\'') {
+        } else if c == '"' || c == '\'' {
             quote = Some(c);
-        } else if text[index..].starts_with(marker) {
+        } else if text[index..].starts_with(marker)
+            && (!shell
+                || index == 0
+                || text[..index]
+                    .ends_with(|c| is_blank(c) || matches!(c, ';' | '&' | '|' | '(' | ')')))
+        {
             return true;
         }
     }
@@ -792,6 +797,46 @@ mod tests {
         ] {
             assert_eq!(kind(hash, "# spin", "spin"), LineKind::Comment, "{hash}");
             assert_eq!(kind(hash, "// spin", "spin"), LineKind::Reference, "{hash}");
+        }
+        for extension in ["sh", "bash", "zsh"] {
+            for line in [
+                "v=${t#*/}; spin",
+                "v=${t##*/}; spin",
+                "n=$#; spin",
+                "echo \"#\" \" #\"; spin",
+                "word# spin",
+            ] {
+                assert_eq!(
+                    kind(extension, line, "spin"),
+                    LineKind::Reference,
+                    "{extension}: {line}"
+                );
+            }
+            for line in [
+                "# spin",
+                "echo hi # spin",
+                "echo\t# spin",
+                ";# spin",
+                "&# spin",
+                "|# spin",
+                "(# spin",
+                ")# spin",
+            ] {
+                assert_eq!(
+                    kind(extension, line, "spin"),
+                    LineKind::Comment,
+                    "{extension}: {line}"
+                );
+            }
+        }
+        for extension in [
+            "py", "pyi", "rb", "fish", "pl", "pm", "r", "jl", "ex", "exs", "nim", "ps1", "php",
+        ] {
+            assert_eq!(
+                kind(extension, "word# spin", "spin"),
+                LineKind::Comment,
+                "{extension}"
+            );
         }
         for dash in ["lua", "sql", "hs"] {
             assert_eq!(kind(dash, "-- spin", "spin"), LineKind::Comment, "{dash}");
