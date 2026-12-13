@@ -1,0 +1,1 @@
+{"version":1,"operation":"search","query":"render","matches":[{"path":"main.go","line":6,"column":6,"text":"func render() {}"}],"truncated":true,"limits":{"max_matches":1,"max_line_chars":500}}

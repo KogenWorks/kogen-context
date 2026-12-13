@@ -1,0 +1,41 @@
+# Rank live Go code over block comment examples
+
+Slug: context-rank-live-go-over-block-examples
+Model: not applicable — ranking classifies each matching line of a file from its text, with no lifecycle or interacting state worth modelling
+Acceptance:
+- .kogen/intents/context-rank-live-go-over-block-examples/acceptance.feature
+- features/steps/context-rank-live-go-over-block-examples__steps.js
+
+A ranked search (`kogen-context request` with `"order":"ranked"`) must rank live code above code shown inside a multi-line block comment, and must not demote a dereference assignment as if it were a comment continuation. In `src/rank.rs` today only Python carries lexical state over intervening lines, so a definition inside a `/* ... */` comment that spans lines is ranked as a definition (tier 0) and beats the live definition that follows it, and a line whose first non-blank character is `*` is always a comment, so `*out = render()` ranks below a call in a test file.
+
+Wanted result, fixed in production ranking in `src/rank.rs`: for a file whose extension uses `/* */` block comments (every source extension whose line-comment marker is not `#`), a block comment opened on an earlier line keeps later lines inside it classified as comments until its `*/`; a match after the closing `*/` is classified from its code context. A line whose first non-blank character is `*` stays a comment continuation unless it is a dereference assignment: a `*` directly followed by a blank-free operand and then a single `=`, as in `*out = render()`. Prose such as ` * render = the view`, with a blank after the `*`, stays a comment. With these rules the capped example returns the live definition and the uncapped example keeps the commented example below the executable matches; a dereference assignment in a source file outranks a reference in a test file.
+
+Unchanged: the tiers and their order, comment markers inside quoted strings (a `/*` in a quoted string opens nothing), line comments, path order inside a tier, column, `truncated`, and the version 1 request and packet schemas. The existing in-line scanning of strings, raw strings and template strings is kept; only the block-comment state is carried over lines. Nothing is removed from the product and no setting, option or fallback is added. The new code carries no comments.
+
+## Decisions
+- A block comment that opened on an earlier line of the same file keeps every later line inside it classified as a comment until its closing `*/`, for every extension that already recognises `/*` (those whose line-comment marker is not `#`); a match after the closing `*/` is classified from its code context, so the live definition wins the capped search and the commented example stays below the executable matches in the uncapped one. (constraint: tiers and their order unchanged; the packet has the same members as before) (evidence: src/rank.rs; contract/README.md) (source: request)
+- The block-comment state is found by scanning the lines before each matching line with the existing string-aware scan, so a `/*` inside a quoted string never opens a comment and a `//` inside a block comment does not end it; strings are not tracked across lines, as today. (constraint: quoted delimiters keep their classification) (evidence: src/rank.rs) (source: request)
+- A line whose first non-blank character is `*` remains a comment continuation, except a dereference assignment, which is a `*` directly followed by a blank-free operand (starting with a letter, `_` or `(`) and then a single `=` that is not `==`; a `*` followed by a blank, or any other starred line, stays a comment. The dereference assignment is then classified as code (a call, definition or reference) like any other line. (constraint: genuine comment continuations are preserved) (evidence: src/rank.rs) (assumption: operand shapes beyond a blank-free expression before a single `=`, such as `*p += 1`, are not required to count as dereference assignments; confirm this is acceptable) (source: request)
+- Path order within a tier, the `truncated` rule and the response schema (`version`, `operation`, `query`, `matches`, `truncated`, `limits`; match members `path`, `line`, `column`, `text`) are unchanged and observed by the acceptance. (evidence: contract/README.md; src/rank.rs) (source: request)
+- Acceptance runs the real `kogen-context request` binary on temporary Go checkouts and observes the ranked `path:line` list and `truncated`, because tiers are observable only through the ranked order; the step file builds the binary with cargo and sets no timeout of its own and disables the default step timeout, so the acceptance driver has no hard deadline. (evidence: features/steps/README.md) (source: request)
+- Both original examples are kept in executable acceptance, capped and uncapped, with truncation: the block comment example (`package sample`, `/* Removed code,`, `func render() {},`, `*/`, `func do() { render() }`, `func render() {}` in `main.go`) and the dereference example (`*out = render()` in `main.go` against a call in `main_test.go`). (source: request)
+- No other behaviour, option, setting or comment is added. (source: request)
+- A block comment opened on an earlier line keeps later lines classified as comments until its closing */, for every extension that already recognises /* (line-comment marker not #); a match after the closing */ is classified from its code context. (decision: D1, round 1) (constraint: Tiers and their order unchanged) (constraint: Packet members unchanged) (evidence: src/rank.rs; contract/README.md) (assumption: A scratch copy of the correct change passed the 7 acceptance scenarios and the 67 src unit tests in a scratch run; that run is not retained evidence.) (source: request)
+- A leading-asterisk line stays a comment continuation unless it is a dereference assignment: * directly followed by a blank-free operand starting with a letter, _ or ( and then a single = (not ==). (decision: D2, round 1) (constraint: * followed by a blank stays a comment) (evidence: src/rank.rs) (assumption: Forms such as *p += 1 are not required to count as dereference assignments; confirm this is acceptable.) (source: request)
+- Acceptance runs the built kogen-context request binary on temporary Go checkouts, with no timeout and the default step timeout disabled. (decision: D3, round 1) (constraint: No hard deadlines in the new driver) (evidence: features/steps/README.md; src/rank.rs) (assumption: none) (source: request)
+
+## Source comparison
+- Addressed: the capped ranked search for `render` returns the live definition (line 6), not the commented line 3 (scenarios 1 and 2).
+- Addressed: the uncapped search keeps the commented example below executable matches, with the schema unchanged (scenario 3).
+- Addressed: `*out = render()` in `main.go` outranks the test reference in `main_test.go`, capped and uncapped (scenarios 4 and 5).
+- Addressed: real comments, a quoted `"/* render"`, a prose ` * render = the view` line and path order are preserved, capped and uncapped (scenarios 6 and 7).
+- Addressed: production ranking in `src/rank.rs` is fixed, so the shipped CLI changes, not only tests; the checks `cargo fmt`, `cargo clippy`, `cargo test` and `cargo build` of `make check` still apply.
+- Not carried: the earlier attempt's `tests/block_comment_rank.rs` is absent from this checkout; the original capped and uncapped cases are re-expressed in acceptance and unit tests.
+
+## Tests
+- A block comment spanning lines makes its inner lines comments and ends at `*/`, a quoted `/*` opens nothing, and a dereference assignment is code while prose starting with `*` stays a comment: add unit tests in the `src/rank.rs` test module for the block-state scan and the dereference-assignment rule, and update the existing `comments` test for the changed function signatures (unit)
+- The ranked order of a real search over the two original examples, capped and uncapped with truncation, and over real comments, quoted delimiters and path order: the acceptance scenarios run `kogen-context request` (scenario)
+- The existing ranking behaviour of the other languages, the golden packets and the ranking fixtures stay unchanged: the existing `cargo test --locked --offline` suite (`tests/ranking.rs`, `tests/corpus.rs` and the `src/rank.rs` unit tests) (existing)
+
+## Feasibility
+- none
