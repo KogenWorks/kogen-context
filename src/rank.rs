@@ -280,9 +280,18 @@ fn scan_line(text: &str, marker: &str, extension: &str, mut state: Scan) -> (boo
                 chars.next();
             }
             state = Scan::RustRaw(hashes);
-        } else if extension == "go" && rest.starts_with("'`'") {
-            chars.next();
-            chars.next();
+        } else if matches!(extension, "go" | "rs" | "c") && c == '\'' {
+            let mut literal = chars.clone();
+            let first = literal.next().map(|(_, ch)| ch);
+            let closed = if first == Some('\\') {
+                literal.next().is_some() && literal.any(|(_, ch)| ch == '\'')
+            } else {
+                first.is_some_and(|ch| ch != '\'')
+                    && literal.next().is_some_and(|(_, ch)| ch == '\'')
+            };
+            if closed {
+                chars = literal;
+            }
         } else if extension == "go" && c == '`' {
             state = Scan::GoRaw;
         } else if template && c == '`' {
@@ -931,6 +940,51 @@ mod tests {
         assert!(scan_line("const s = `/*`;", "//", "js", Scan::Code).1 == Scan::Code);
         assert!(scan_line("/* // comment", "//", "go", Scan::Code).1 == Scan::Block);
         assert!(scan_line("// /* comment", "//", "go", Scan::Code).1 == Scan::Code);
+    }
+
+    #[test]
+    fn character_literals_before_calls_and_comments() {
+        for extension in ["go", "rs", "c"] {
+            for literal in [
+                r###"'"'"###,
+                r###"'\"'"###,
+                r###"'\\'"###,
+                r###"'\''"###,
+                r###"'x'"###,
+                r###"'\x"//'"###,
+            ] {
+                let live = format!(r###"if c == {literal} && s == "//" {{ spin() }}"###);
+                let comment = format!("if c == {literal} {{ // spin()");
+                assert_eq!(
+                    kind(extension, &live, "spin"),
+                    LineKind::Call,
+                    "{extension}: {live}"
+                );
+                assert_eq!(
+                    kind(extension, &comment, "spin"),
+                    LineKind::Comment,
+                    "{extension}: {comment}"
+                );
+                let opener = format!("if c == {literal} {{ /*");
+                let state = scan_line(&opener, "//", extension, Scan::Code).1;
+                assert_eq!(
+                    line_kind(extension, "spin()", 0, 4, None, state),
+                    LineKind::Comment
+                );
+            }
+        }
+        assert_eq!(
+            kind(
+                "rs",
+                r###"fn f<'a>(s: &'a str) { if s == "//" { spin() } }"###,
+                "spin"
+            ),
+            LineKind::Call
+        );
+        assert_eq!(
+            kind("rs", "fn f<'a>(s: &'a str) { // spin()", "spin"),
+            LineKind::Comment
+        );
     }
 
     #[test]
