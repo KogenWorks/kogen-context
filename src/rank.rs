@@ -287,7 +287,7 @@ fn scan_line(text: &str, marker: &str, extension: &str, mut state: Scan) -> (boo
                 chars.next();
             }
             state = Scan::RustRaw(hashes);
-        } else if matches!(extension, "go" | "rs" | "c") && c == '\'' {
+        } else if matches!(extension, "go" | "rs" | "c" | "zig" | "cpp") && c == '\'' {
             let mut literal = chars.clone();
             let first = literal.next().map(|(_, ch)| ch);
             let closed = if first == Some('\\') {
@@ -967,7 +967,7 @@ mod tests {
 
     #[test]
     fn character_literals_before_calls_and_comments() {
-        for extension in ["go", "rs", "c"] {
+        for extension in ["go", "rs", "c", "zig", "cpp"] {
             for literal in [
                 r###"'"'"###,
                 r###"'\"'"###,
