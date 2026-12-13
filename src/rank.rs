@@ -150,7 +150,7 @@ fn line_kind(
         || (marker != "#"
             && ((trimmed.starts_with('*')
                 && !matches!(state, Scan::GoRaw | Scan::RustRaw(_) | Scan::Template)
-                && !(state == Scan::Block && trimmed.starts_with("*/"))
+                && !(matches!(state, Scan::Block(_)) && trimmed.starts_with("*/"))
                 && !is_dereference_assignment(trimmed))
                 || scan_line(before, marker, extension, state).0))
     {
@@ -208,7 +208,7 @@ fn python_comment(text: &str, triple: &mut Option<u8>) -> bool {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Scan {
     Code,
-    Block,
+    Block(usize),
     GoRaw,
     RustRaw(usize),
     Template,
@@ -226,9 +226,16 @@ fn scan_line(text: &str, marker: &str, extension: &str, mut state: Scan) -> (boo
     let mut escaped = false;
     while let Some((index, c)) = chars.next() {
         let rest = &text[index..];
-        if state == Scan::Block {
+        if let Scan::Block(depth) = state {
             if rest.starts_with("*/") {
-                state = Scan::Code;
+                state = if depth == 1 {
+                    Scan::Code
+                } else {
+                    Scan::Block(depth - 1)
+                };
+                chars.next();
+            } else if rust && rest.starts_with("/*") {
+                state = Scan::Block(depth + 1);
                 chars.next();
             }
         } else if state == Scan::GoRaw {
@@ -301,11 +308,11 @@ fn scan_line(text: &str, marker: &str, extension: &str, mut state: Scan) -> (boo
         } else if rest.starts_with(marker) || (php && c == '#') {
             return (true, Scan::Code);
         } else if rest.starts_with("/*") {
-            state = Scan::Block;
+            state = Scan::Block(1);
             chars.next();
         }
     }
-    (state == Scan::Block, state)
+    (matches!(state, Scan::Block(_)), state)
 }
 
 fn is_dereference_assignment(trimmed: &str) -> bool {
@@ -885,9 +892,9 @@ mod tests {
         {
             let marker = comment_marker(extension);
             let mut block = scan_line("/* start", marker, extension, Scan::Code).1;
-            assert!(block == Scan::Block, "{extension}");
+            assert!(block == Scan::Block(1), "{extension}");
             block = scan_line("// still inside", marker, extension, block).1;
-            assert!(block == Scan::Block, "{extension}");
+            assert!(block == Scan::Block(1), "{extension}");
             let inside = "func spin()";
             assert_eq!(
                 line_kind(extension, inside, 5, 4, None, block),
@@ -938,8 +945,24 @@ mod tests {
         }
         assert!(scan_line("let s = r#\"/*\"#;", "//", "rs", Scan::Code).1 == Scan::Code);
         assert!(scan_line("const s = `/*`;", "//", "js", Scan::Code).1 == Scan::Code);
-        assert!(scan_line("/* // comment", "//", "go", Scan::Code).1 == Scan::Block);
+        assert!(scan_line("/* // comment", "//", "go", Scan::Code).1 == Scan::Block(1));
         assert!(scan_line("// /* comment", "//", "go", Scan::Code).1 == Scan::Code);
+    }
+
+    #[test]
+    fn nested_block_state() {
+        let mut state = scan_line("/* outer /* inner", "//", "rs", Scan::Code).1;
+        assert!(state == Scan::Block(2));
+        state = scan_line("/* third */ */", "//", "rs", state).1;
+        assert!(state == Scan::Block(1));
+        let line = "spin(); */ spin();";
+        assert_eq!(line_kind("rs", line, 0, 4, None, state), LineKind::Comment);
+        assert_eq!(line_kind("rs", line, 11, 4, None, state), LineKind::Call);
+        assert!(scan_line(line, "//", "rs", state).1 == Scan::Code);
+        for extension in ["go", "c"] {
+            let state = scan_line("/* outer /* inner */", "//", extension, Scan::Code).1;
+            assert!(state == Scan::Code, "{extension}");
+        }
     }
 
     #[test]
