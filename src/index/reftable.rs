@@ -132,6 +132,44 @@ fn lookup(table: &[u8], wanted: &[u8]) -> Option<Option<Value>> {
     if table.get(footer..footer + header)? != table.get(..header)? {
         return None;
     }
+    let empty_block = (|| {
+        let mut base = 0usize;
+        let mut pos = header;
+        while pos < footer && *table.get(pos)? == b'r' {
+            let len = number(table.get(pos + 1..pos + 4)?)?;
+            let end = base.checked_add(len)?;
+            if end > footer || end < pos + 6 {
+                return None;
+            }
+            let restarts = number(table.get(end - 2..end)?)?;
+            let records_end = end.checked_sub(restarts.checked_mul(3)?.checked_add(2)?)?;
+            let records = table.get(pos + 4..records_end)?;
+            if records.is_empty() {
+                return Some(true);
+            }
+            if alignment != 0
+                && end % alignment != 0
+                && end < footer
+                && table.get(end) == Some(&b'r')
+            {
+                return None;
+            }
+            base = if alignment != 0 && table.get(end) == Some(&0) {
+                let base = end.checked_add(alignment - 1)? / alignment * alignment;
+                if base > footer || table[end..base].iter().any(|byte| *byte != 0) {
+                    return None;
+                }
+                base
+            } else {
+                end
+            };
+            pos = base;
+        }
+        Some(false)
+    })();
+    if empty_block == Some(true) {
+        return None;
+    }
     let mut base = 0usize;
     let mut pos = header;
     while pos < footer && *table.get(pos)? == b'r' {
@@ -255,6 +293,33 @@ mod tests {
         let header = table[..24].to_vec();
         table[footer..footer + 24].copy_from_slice(&header);
         table
+    }
+
+    #[test]
+    fn lookup_rejects_empty_ref_blocks() {
+        let mut table = vec![0; 24];
+        table[..4].copy_from_slice(b"REFT");
+        table[4] = 1;
+        table.extend_from_slice(&[b'r', 0, 0, 30, 0, 0]);
+        table.extend_from_within(..24);
+        table.extend_from_slice(&[0; 44]);
+        assert!(lookup(&table, b"HEAD").is_none());
+
+        let mut table = aligned_table(&[0; 4], false);
+        table.splice(64..64, [b'r', 0, 0, 6, 0, 0]);
+        for name in [&b"HEAD"[..], &b"AAA"[..], &b"refs/heads/z"[..]] {
+            assert!(lookup(&table, name).is_none(), "name {name:?}");
+        }
+    }
+
+    #[test]
+    fn lookup_accepts_table_without_ref_blocks() {
+        let mut table = vec![0; 24];
+        table[..4].copy_from_slice(b"REFT");
+        table[4] = 1;
+        table.extend_from_within(..24);
+        table.extend_from_slice(&[0; 44]);
+        assert!(matches!(lookup(&table, b"HEAD"), Some(None)));
     }
 
     #[test]

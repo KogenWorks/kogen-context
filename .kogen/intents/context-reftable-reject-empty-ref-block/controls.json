@@ -1,0 +1,81 @@
+{
+  "correct": {
+    "files": {
+      "src/index/reftable.rs": {
+        "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -132,80 +132,97 @@\n     if table.get(footer..footer + header)? != table.get(..header)? {\n         return None;\n     }\n+    let mut answer = None;\n     let mut base = 0usize;\n     let mut pos = header;\n     while pos < footer && *table.get(pos)? == b'r' {\n-        let len = number(table.get(pos + 1..pos + 4)?)?;\n-        let end = base.checked_add(len)?;\n+        let Some(end) = table\n+            .get(pos + 1..pos + 4)\n+            .and_then(number)\n+            .and_then(|len| base.checked_add(len))\n+        else {\n+            return answer;\n+        };\n         if end > footer || end < pos + 6 {\n+            return answer;\n+        }\n+        let restarts = u16::from_be_bytes([table[end - 2], table[end - 1]]) as usize;\n+        let Some(records_end) = end.checked_sub(restarts * 3 + 2) else {\n+            return answer;\n+        };\n+        let Some(mut records) = table.get(pos + 4..records_end) else {\n+            return answer;\n+        };\n+        if records.is_empty() {\n             return None;\n         }\n-        let restarts = number(table.get(end - 2..end)?)?;\n-        let records_end = end.checked_sub(restarts.checked_mul(3)?.checked_add(2)?)?;\n-        let mut records = table.get(pos + 4..records_end)?;\n-        let mut previous = None;\n-        for bytes in table.get(records_end..end - 2)?.as_chunks::<3>().0 {\n-            let offset = number(bytes)?;\n-            if !(pos - base + 4..records_end - base).contains(&offset)\n-                || previous.is_some_and(|prev| offset <= prev)\n-            {\n-                return None;\n-            }\n-            previous = Some(offset);\n-        }\n-        let mut name = Vec::new();\n-        while !records.is_empty() {\n-            let prefix = usize::try_from(varint(&mut records)?).ok()?;\n-            let suffix_type = usize::try_from(varint(&mut records)?).ok()?;\n-            let suffix = take(&mut records, suffix_type >> 3)?;\n-            if prefix > name.len() {\n-                return None;\n-            }\n-            name.truncate(prefix);\n-            name.extend_from_slice(suffix);\n-            if name.is_empty() {\n-                return None;\n-            }\n-            let update_delta = varint(&mut records)?;\n-            if min_update_index.checked_add(update_delta)? > max_update_index {\n-                return None;\n-            }\n-            let value = match suffix_type & 7 {\n-                0 => Value::Deleted,\n-                kind @ (1 | 2) => {\n-                    let id = take(&mut records, hash)?;\n-                    let text = id.iter().map(|b| format!(\"{b:02x}\")).collect();\n-                    if kind == 2 {\n-                        take(&mut records, hash)?;\n+        if answer.is_none() {\n+            let mut previous = None;\n+            for bytes in table.get(records_end..end - 2)?.as_chunks::<3>().0 {\n+                let offset = number(bytes)?;\n+                if !(pos - base + 4..records_end - base).contains(&offset)\n+                    || previous.is_some_and(|prev| offset <= prev)\n+                {\n+                    return None;\n+                }\n+                previous = Some(offset);\n+            }\n+            let mut name = Vec::new();\n+            while !records.is_empty() {\n+                let prefix = usize::try_from(varint(&mut records)?).ok()?;\n+                let suffix_type = usize::try_from(varint(&mut records)?).ok()?;\n+                let suffix = take(&mut records, suffix_type >> 3)?;\n+                if prefix > name.len() {\n+                    return None;\n+                }\n+                name.truncate(prefix);\n+                name.extend_from_slice(suffix);\n+                if name.is_empty() {\n+                    return None;\n+                }\n+                let update_delta = varint(&mut records)?;\n+                if min_update_index.checked_add(update_delta)? > max_update_index {\n+                    return None;\n+                }\n+                let value = match suffix_type & 7 {\n+                    0 => Value::Deleted,\n+                    kind @ (1 | 2) => {\n+                        let id = take(&mut records, hash)?;\n+                        let text = id.iter().map(|b| format!(\"{b:02x}\")).collect();\n+                        if kind == 2 {\n+                            take(&mut records, hash)?;\n+                        }\n+                        Value::Id(text)\n                     }\n-                    Value::Id(text)\n-                }\n-                3 => {\n-                    let len = usize::try_from(varint(&mut records)?).ok()?;\n-                    if len == 0 {\n-                        return None;\n+                    3 => {\n+                        let len = usize::try_from(varint(&mut records)?).ok()?;\n+                        if len == 0 {\n+                            return None;\n+                        }\n+                        Value::Symbolic(take(&mut records, len)?.to_vec())\n                     }\n-                    Value::Symbolic(take(&mut records, len)?.to_vec())\n-                }\n-                _ => return None,\n-            };\n-            if name == wanted {\n-                return Some(Some(value));\n-            }\n-            if name.as_slice() > wanted {\n-                return Some(None);\n+                    _ => return None,\n+                };\n+                if name == wanted {\n+                    answer = Some(Some(value));\n+                    break;\n+                }\n+                if name.as_slice() > wanted {\n+                    answer = Some(None);\n+                    break;\n+                }\n             }\n         }\n         // First block lengths include the file header; later lengths do not.\n         // Padding is optional on the last ref block, so stop if the next\n         // section begins immediately, otherwise honor the declared alignment.\n         if alignment != 0 && end % alignment != 0 && end < footer && table.get(end) == Some(&b'r') {\n-            return None;\n+            return answer;\n         }\n         base = if alignment != 0 && table.get(end) == Some(&0) {\n             let base = end.checked_add(alignment - 1)? / alignment * alignment;\n             if base > footer || table[end..base].iter().any(|byte| *byte != 0) {\n-                return None;\n+                return answer;\n             }\n             base\n         } else {\n@@ -214,9 +231,9 @@\n         pos = base;\n     }\n     if pos < footer && !matches!(table.get(pos)?, b'i' | b'o' | b'g') {\n-        return None;\n-    }\n-    Some(None)\n+        return answer;\n+    }\n+    answer.or(Some(None))\n }\n \n #[cfg(test)]\n"
+      }
+    }
+  },
+  "wrong": [
+    {
+      "name": "Only reject an empty block after the first",
+      "scenario": "Reject an empty first ref block",
+      "step": "Then context-reftable-reject-empty-ref-block: lookup of \"HEAD\" reports \"unreadable\"",
+      "files": {
+        "src/index/reftable.rs": {
+          "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -153,7 +153,7 @@\n         let Some(mut records) = table.get(pos + 4..records_end) else {\n             return answer;\n         };\n-        if records.is_empty() {\n+        if base != 0 && records.is_empty() {\n             return None;\n         }\n         if answer.is_none() {\n"
+        }
+      }
+    },
+    {
+      "name": "Only reject an empty first block",
+      "scenario": "Reject an empty ref block after a valid block",
+      "step": "Then context-reftable-reject-empty-ref-block: lookup of \"refs/heads/z\" reports \"unreadable\"",
+      "files": {
+        "src/index/reftable.rs": {
+          "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -153,7 +153,7 @@\n         let Some(mut records) = table.get(pos + 4..records_end) else {\n             return answer;\n         };\n-        if records.is_empty() {\n+        if base == 0 && records.is_empty() {\n             return None;\n         }\n         if answer.is_none() {\n"
+        }
+      }
+    },
+    {
+      "name": "Treat a table without blocks as unreadable",
+      "scenario": "Report absence in a table with no ref blocks",
+      "step": "Then context-reftable-reject-empty-ref-block: lookup of \"HEAD\" reports \"absent\"",
+      "files": {
+        "src/index/reftable.rs": {
+          "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -133,6 +133,9 @@\n         return None;\n     }\n     let mut answer = None;\n+    if header == footer {\n+        return None;\n+    }\n     let mut base = 0usize;\n     let mut pos = header;\n     while pos < footer && *table.get(pos)? == b'r' {\n"
+        }
+      }
+    },
+    {
+      "name": "Mistake zero restart offsets for zero records",
+      "scenario": "Keep hits and misses in a one-record ref block",
+      "step": "Then context-reftable-reject-empty-ref-block: lookup of \"HEAD\" reports \"id 1111111111111111111111111111111111111111\"",
+      "files": {
+        "src/index/reftable.rs": {
+          "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -153,7 +153,7 @@\n         let Some(mut records) = table.get(pos + 4..records_end) else {\n             return answer;\n         };\n-        if records.is_empty() {\n+        if restarts == 0 {\n             return None;\n         }\n         if answer.is_none() {\n"
+        }
+      }
+    },
+    {
+      "name": "Scan only the first record of a block",
+      "scenario": "Resolve a later record in a multi-record ref block",
+      "step": "Then context-reftable-reject-empty-ref-block: lookup of \"refs/heads/z\" reports \"id 2222222222222222222222222222222222222222\"",
+      "files": {
+        "src/index/reftable.rs": {
+          "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -168,7 +168,7 @@\n                 previous = Some(offset);\n             }\n             let mut name = Vec::new();\n-            while !records.is_empty() {\n+            while !records.is_empty() && name.is_empty() {\n                 let prefix = usize::try_from(varint(&mut records)?).ok()?;\n                 let suffix_type = usize::try_from(varint(&mut records)?).ok()?;\n                 let suffix = take(&mut records, suffix_type >> 3)?;\n"
+        }
+      }
+    },
+    {
+      "name": "Return the earlier hit before checking later block framing",
+      "scenario": "Reject a later empty block despite an earlier hit",
+      "step": "Then context-reftable-reject-empty-ref-block: lookup of \"HEAD\" reports \"unreadable\"",
+      "files": {
+        "src/index/reftable.rs": {
+          "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -204,8 +204,7 @@\n                     _ => return None,\n                 };\n                 if name == wanted {\n-                    answer = Some(Some(value));\n-                    break;\n+                    return Some(Some(value));\n                 }\n                 if name.as_slice() > wanted {\n                     answer = Some(None);\n"
+        }
+      }
+    },
+    {
+      "name": "Return the earlier ordered miss before checking later block framing",
+      "scenario": "Reject a later empty block despite an earlier ordered miss",
+      "step": "Then context-reftable-reject-empty-ref-block: lookup of \"AAA\" reports \"unreadable\"",
+      "files": {
+        "src/index/reftable.rs": {
+          "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -208,8 +208,7 @@\n                     break;\n                 }\n                 if name.as_slice() > wanted {\n-                    answer = Some(None);\n-                    break;\n+                    return Some(None);\n                 }\n             }\n         }\n"
+        }
+      }
+    }
+  ]
+}
