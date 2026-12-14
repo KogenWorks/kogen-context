@@ -175,6 +175,9 @@ fn lookup(table: &[u8], wanted: &[u8]) -> Option<Option<Value>> {
         // First block lengths include the file header; later lengths do not.
         // Padding is optional on the last ref block, so stop if the next
         // section begins immediately, otherwise honor the declared alignment.
+        if alignment != 0 && end % alignment != 0 && end < footer && table.get(end) == Some(&b'r') {
+            return None;
+        }
         base = if alignment != 0 && table.get(end) == Some(&0) {
             let base = end.checked_add(alignment - 1)? / alignment * alignment;
             if base > footer || table[end..base].iter().any(|byte| *byte != 0) {
@@ -216,6 +219,22 @@ mod tests {
         table.extend_from_within(..24);
         table.extend_from_slice(&[0; 44]);
         table
+    }
+
+    #[test]
+    fn lookup_rejects_unaligned_second_ref_block() {
+        assert!(lookup(&aligned_table(&[], true), b"refs/heads/z").is_none());
+    }
+
+    #[test]
+    fn lookup_accepts_unpadded_end_of_ref_section() {
+        for ending in [&b""[..], &b"i"[..], &b"o"[..], &b"g"[..]] {
+            let table = aligned_table(ending, false);
+            assert!(matches!(lookup(&table, b"refs/heads/z"), Some(None)));
+            assert!(
+                matches!(lookup(&table, b"HEAD"), Some(Some(Value::Id(id))) if id == "1111111111111111111111111111111111111111")
+            );
+        }
     }
 
     #[test]
