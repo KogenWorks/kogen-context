@@ -182,12 +182,27 @@ fn lookup(table: &[u8], wanted: &[u8]) -> Option<Option<Value>> {
         };
         pos = base;
     }
+    if pos < footer && !matches!(table.get(pos)?, b'i' | b'o' | b'g') {
+        return None;
+    }
     Some(None)
 }
 
 #[cfg(test)]
 mod tests {
     use super::lookup;
+
+    #[test]
+    fn lookup_rejects_unknown_block_after_refs() {
+        let mut table = vec![0; 24];
+        table[..4].copy_from_slice(b"REFT");
+        table[4] = 1;
+        table.extend_from_slice(&[b'r', 0, 0, 37, 0, 32, b'H', b'E', b'A', b'D', 0, 0, 0]);
+        table.push(b'X');
+        table.extend_from_within(..24);
+        table.extend_from_slice(&[0; 44]);
+        assert!(lookup(&table, b"refs/heads/z").is_none());
+    }
 
     #[test]
     fn lookup_rejects_mismatched_footer_headers() {
