@@ -1,0 +1,81 @@
+{
+  "correct": {
+    "files": {
+      "src/index/reftable.rs": {
+        "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -93,15 +93,15 @@\n     Some(value)\n }\n \n-fn varint(input: &mut &[u8]) -> Option<usize> {\n+fn varint(input: &mut &[u8]) -> Option<u64> {\n     let mut byte = take(input, 1)?[0];\n-    let mut value = (byte & 0x7f) as usize;\n+    let mut value = (byte & 0x7f) as u64;\n     while byte & 0x80 != 0 {\n         byte = take(input, 1)?[0];\n         value = value\n             .checked_add(1)?\n             .checked_mul(128)?\n-            .checked_add((byte & 0x7f) as usize)?;\n+            .checked_add((byte & 0x7f) as u64)?;\n     }\n     Some(value)\n }\n@@ -121,6 +121,11 @@\n         },\n         _ => return None,\n     };\n+    let min_update_index = u64::from_be_bytes(table.get(8..16)?.try_into().ok()?);\n+    let max_update_index = u64::from_be_bytes(table.get(16..24)?.try_into().ok()?);\n+    if min_update_index > max_update_index {\n+        return None;\n+    }\n     let alignment = number(table.get(5..8)?)?;\n     // The footer repeats the header and contains section offsets and CRC32.\n     let footer = table.len().checked_sub(header + 44)?;\n@@ -140,8 +145,8 @@\n         let mut records = table.get(pos + 4..records_end)?;\n         let mut name = Vec::new();\n         while !records.is_empty() {\n-            let prefix = varint(&mut records)?;\n-            let suffix_type = varint(&mut records)?;\n+            let prefix = usize::try_from(varint(&mut records)?).ok()?;\n+            let suffix_type = usize::try_from(varint(&mut records)?).ok()?;\n             let suffix = take(&mut records, suffix_type >> 3)?;\n             if prefix > name.len() {\n                 return None;\n@@ -151,7 +156,10 @@\n             if name.is_empty() {\n                 return None;\n             }\n-            let _update_delta = varint(&mut records)?;\n+            let update_delta = varint(&mut records)?;\n+            if min_update_index.checked_add(update_delta)? > max_update_index {\n+                return None;\n+            }\n             let value = match suffix_type & 7 {\n                 0 => Value::Deleted,\n                 kind @ (1 | 2) => {\n@@ -163,7 +171,7 @@\n                     Value::Id(text)\n                 }\n                 3 => {\n-                    let len = varint(&mut records)?;\n+                    let len = usize::try_from(varint(&mut records)?).ok()?;\n                     if len == 0 {\n                         return None;\n                     }\n"
+      }
+    }
+  },
+  "wrong": [
+    {
+      "name": "Ignore inverted header bounds",
+      "scenario": "Reject inverted header bounds",
+      "step": "Then context-reftable-validate-update-indices: lookup of \"HEAD\" reports \"unreadable\"",
+      "files": {
+        "src/index/reftable.rs": {
+          "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -123,9 +123,6 @@\n     };\n     let min_update_index = u64::from_be_bytes(table.get(8..16)?.try_into().ok()?);\n     let max_update_index = u64::from_be_bytes(table.get(16..24)?.try_into().ok()?);\n-    if min_update_index > max_update_index {\n-        return None;\n-    }\n     let alignment = number(table.get(5..8)?)?;\n     // The footer repeats the header and contains section offsets and CRC32.\n     let footer = table.len().checked_sub(header + 44)?;\n@@ -157,7 +154,7 @@\n                 return None;\n             }\n             let update_delta = varint(&mut records)?;\n-            if min_update_index.checked_add(update_delta)? > max_update_index {\n+            if update_delta > max_update_index.saturating_sub(min_update_index) {\n                 return None;\n             }\n             let value = match suffix_type & 7 {\n"
+        }
+      }
+    },
+    {
+      "name": "Compare the delta alone to the maximum after checking for overflow",
+      "scenario": "Reject an update index above the maximum",
+      "step": "Then context-reftable-validate-update-indices: lookup of \"HEAD\" reports \"unreadable\"",
+      "files": {
+        "src/index/reftable.rs": {
+          "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -157,7 +157,8 @@\n                 return None;\n             }\n             let update_delta = varint(&mut records)?;\n-            if min_update_index.checked_add(update_delta)? > max_update_index {\n+            min_update_index.checked_add(update_delta)?;\n+            if update_delta > max_update_index {\n                 return None;\n             }\n             let value = match suffix_type & 7 {\n"
+        }
+      }
+    },
+    {
+      "name": "Allow overflow to wrap",
+      "scenario": "Reject overflow when adding the delta",
+      "step": "Then context-reftable-validate-update-indices: lookup of \"HEAD\" reports \"unreadable\"",
+      "files": {
+        "src/index/reftable.rs": {
+          "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -157,7 +157,7 @@\n                 return None;\n             }\n             let update_delta = varint(&mut records)?;\n-            if min_update_index.checked_add(update_delta)? > max_update_index {\n+            if min_update_index.wrapping_add(update_delta) > max_update_index {\n                 return None;\n             }\n             let value = match suffix_type & 7 {\n"
+        }
+      }
+    },
+    {
+      "name": "Validate only matching records",
+      "scenario": "Reject an invalid delta on a nonmatching record",
+      "step": "Then context-reftable-validate-update-indices: lookup of \"refs/heads/z\" reports \"unreadable\"",
+      "files": {
+        "src/index/reftable.rs": {
+          "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -157,7 +157,7 @@\n                 return None;\n             }\n             let update_delta = varint(&mut records)?;\n-            if min_update_index.checked_add(update_delta)? > max_update_index {\n+            if name == wanted && min_update_index.checked_add(update_delta)? > max_update_index {\n                 return None;\n             }\n             let value = match suffix_type & 7 {\n"
+        }
+      }
+    },
+    {
+      "name": "Narrow the record delta to 32 bits",
+      "scenario": "Reject an invalid delta on a nonmatching record",
+      "step": "Then context-reftable-validate-update-indices: lookup of \"refs/heads/z\" reports \"unreadable\"",
+      "files": {
+        "src/index/reftable.rs": {
+          "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -156,7 +156,7 @@\n             if name.is_empty() {\n                 return None;\n             }\n-            let update_delta = varint(&mut records)?;\n+            let update_delta = varint(&mut records)? as u32 as u64;\n             if min_update_index.checked_add(update_delta)? > max_update_index {\n                 return None;\n             }\n"
+        }
+      }
+    },
+    {
+      "name": "Reject equal header bounds",
+      "scenario": "Resolve a zero-range table",
+      "step": "Then context-reftable-validate-update-indices: lookup of \"HEAD\" reports \"id 1111111111111111111111111111111111111111\"",
+      "files": {
+        "src/index/reftable.rs": {
+          "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -123,7 +123,7 @@\n     };\n     let min_update_index = u64::from_be_bytes(table.get(8..16)?.try_into().ok()?);\n     let max_update_index = u64::from_be_bytes(table.get(16..24)?.try_into().ok()?);\n-    if min_update_index > max_update_index {\n+    if min_update_index >= max_update_index {\n         return None;\n     }\n     let alignment = number(table.get(5..8)?)?;\n"
+        }
+      }
+    },
+    {
+      "name": "Reject equality at the upper bound",
+      "scenario": "Resolve an update index at the maximum",
+      "step": "Then context-reftable-validate-update-indices: lookup of \"HEAD\" reports \"id 1111111111111111111111111111111111111111111111111111111111111111\"",
+      "files": {
+        "src/index/reftable.rs": {
+          "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -157,7 +157,7 @@\n                 return None;\n             }\n             let update_delta = varint(&mut records)?;\n-            if min_update_index.checked_add(update_delta)? > max_update_index {\n+            if min_update_index.checked_add(update_delta)? >= max_update_index {\n                 return None;\n             }\n             let value = match suffix_type & 7 {\n"
+        }
+      }
+    }
+  ]
+}

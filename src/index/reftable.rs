@@ -93,15 +93,15 @@ fn take<'a>(input: &mut &'a [u8], len: usize) -> Option<&'a [u8]> {
     Some(value)
 }
 
-fn varint(input: &mut &[u8]) -> Option<usize> {
+fn varint(input: &mut &[u8]) -> Option<u64> {
     let mut byte = take(input, 1)?[0];
-    let mut value = (byte & 0x7f) as usize;
+    let mut value = (byte & 0x7f) as u64;
     while byte & 0x80 != 0 {
         byte = take(input, 1)?[0];
         value = value
             .checked_add(1)?
             .checked_mul(128)?
-            .checked_add((byte & 0x7f) as usize)?;
+            .checked_add((byte & 0x7f) as u64)?;
     }
     Some(value)
 }
@@ -122,6 +122,11 @@ fn lookup(table: &[u8], wanted: &[u8]) -> Option<Option<Value>> {
         _ => return None,
     };
     let alignment = number(table.get(5..8)?)?;
+    let min_update_index = u64::from_be_bytes(table.get(8..16)?.try_into().ok()?);
+    let max_update_index = u64::from_be_bytes(table.get(16..24)?.try_into().ok()?);
+    if min_update_index > max_update_index {
+        return None;
+    }
     // The footer repeats the header and contains section offsets and CRC32.
     let footer = table.len().checked_sub(header + 44)?;
     if table.get(footer..footer + header)? != table.get(..header)? {
@@ -140,8 +145,8 @@ fn lookup(table: &[u8], wanted: &[u8]) -> Option<Option<Value>> {
         let mut records = table.get(pos + 4..records_end)?;
         let mut name = Vec::new();
         while !records.is_empty() {
-            let prefix = varint(&mut records)?;
-            let suffix_type = varint(&mut records)?;
+            let prefix = usize::try_from(varint(&mut records)?).ok()?;
+            let suffix_type = usize::try_from(varint(&mut records)?).ok()?;
             let suffix = take(&mut records, suffix_type >> 3)?;
             if prefix > name.len() {
                 return None;
@@ -151,7 +156,10 @@ fn lookup(table: &[u8], wanted: &[u8]) -> Option<Option<Value>> {
             if name.is_empty() {
                 return None;
             }
-            let _update_delta = varint(&mut records)?;
+            let update_delta = varint(&mut records)?;
+            if min_update_index.checked_add(update_delta)? > max_update_index {
+                return None;
+            }
             let value = match suffix_type & 7 {
                 0 => Value::Deleted,
                 kind @ (1 | 2) => {
@@ -163,7 +171,7 @@ fn lookup(table: &[u8], wanted: &[u8]) -> Option<Option<Value>> {
                     Value::Id(text)
                 }
                 3 => {
-                    let len = varint(&mut records)?;
+                    let len = usize::try_from(varint(&mut records)?).ok()?;
                     if len == 0 {
                         return None;
                     }
@@ -225,6 +233,49 @@ mod tests {
         table.extend_from_within(..24);
         table.extend_from_slice(&[0; 44]);
         table
+    }
+
+    fn indexed_table(min: u64, max: u64, delta: &[u8]) -> Vec<u8> {
+        let mut table = aligned_table(&[], false);
+        table[8..16].copy_from_slice(&min.to_be_bytes());
+        table[16..24].copy_from_slice(&max.to_be_bytes());
+        table.splice(34..35, delta.iter().copied());
+        table[27] = (59 + delta.len()) as u8;
+        let footer = table.len() - 68;
+        let header = table[..24].to_vec();
+        table[footer..footer + 24].copy_from_slice(&header);
+        table
+    }
+
+    #[test]
+    fn lookup_validates_update_indices() {
+        assert!(lookup(&indexed_table(256, 255, &[0]), b"HEAD").is_none());
+        let above = indexed_table(255, 257, &[3]);
+        assert!(lookup(&above, b"HEAD").is_none());
+        assert!(lookup(&above, b"refs/heads/z").is_none());
+        assert!(lookup(&indexed_table(u64::MAX - 1, u64::MAX, &[2]), b"HEAD").is_none());
+        for delta in [0, 1, 2] {
+            assert!(
+                matches!(lookup(&indexed_table(255, 257, &[delta]), b"HEAD"), Some(Some(Value::Id(id))) if id == "1111111111111111111111111111111111111111")
+            );
+        }
+        assert!(
+            matches!(lookup(&indexed_table(u64::MAX - 1, u64::MAX, &[1]), b"HEAD"), Some(Some(Value::Id(id))) if id == "1111111111111111111111111111111111111111")
+        );
+        assert!(
+            matches!(lookup(&indexed_table(1, 4_294_967_298, &[142, 254, 254, 255, 0]), b"HEAD"), Some(Some(Value::Id(id))) if id == "1111111111111111111111111111111111111111")
+        );
+    }
+
+    #[test]
+    fn lookup_stops_before_later_invalid_record() {
+        let mut table = aligned_table(&[0; 4], true);
+        table[82] = 1;
+        assert!(
+            matches!(lookup(&table, b"HEAD"), Some(Some(Value::Id(id))) if id == "1111111111111111111111111111111111111111")
+        );
+        assert!(matches!(lookup(&table, b"AAA"), Some(None)));
+        assert!(lookup(&table, b"refs/heads/z").is_none());
     }
 
     #[test]
@@ -308,6 +359,14 @@ mod tests {
             let (leading, footer) = table.split_at_mut(header);
             footer[..header].copy_from_slice(leading);
             assert!(matches!(lookup(&table, b"HEAD"), Some(None)));
+            table[8..16].copy_from_slice(&256u64.to_be_bytes());
+            table[16..24].copy_from_slice(&255u64.to_be_bytes());
+            let (leading, footer) = table.split_at_mut(header);
+            footer[..header].copy_from_slice(leading);
+            assert!(lookup(&table, b"HEAD").is_none());
+            table[8..24].fill(0);
+            let (leading, footer) = table.split_at_mut(header);
+            footer[..header].copy_from_slice(leading);
             for i in 0..header {
                 table[header + i] ^= 1;
                 assert!(
