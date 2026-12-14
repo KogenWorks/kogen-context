@@ -85,7 +85,15 @@ impl Cache {
 
     fn at(dir: &Path, root: &Path) -> Option<Cache> {
         let dir = resolve(dir)?;
-        (!dir.starts_with(root)).then_some(Cache { dir })
+        if dir.starts_with(root) {
+            return None;
+        }
+        for path in ["index-v1", "index-v1/commits", "index-v1/trees"] {
+            if resolve(&dir.join(path))?.starts_with(root) {
+                return None;
+            }
+        }
+        Some(Cache { dir })
     }
 
     fn file(&self, kind: &str, name: &str) -> PathBuf {
@@ -257,6 +265,48 @@ mod tests {
         // Nothing was created by locating the cache.
         assert!(!d.0.join("cache").exists());
         assert!(!root.join("cache").exists());
+    }
+
+    #[test]
+    fn repro_index_v1_symlink_to_existing_root_dir() {
+        let d = Dir::new("index-repro");
+        let root = d.0.join("root");
+        let cache = d.0.join("cache");
+        fs::create_dir_all(root.join("sub")).unwrap();
+        fs::create_dir(&cache).unwrap();
+        std::os::unix::fs::symlink(root.join("sub"), cache.join("index-v1")).unwrap();
+        assert!(Cache::at(&cache, &root).is_none());
+        assert_eq!(fs::read_dir(root.join("sub")).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn index_paths_are_checked_independently() {
+        use std::os::unix::fs::symlink;
+        let d = Dir::new("index-paths");
+        let root = d.0.join("root");
+        let cache = d.0.join("cache");
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(&cache).unwrap();
+        for path in ["index-v1", "index-v1/commits", "index-v1/trees"] {
+            let link = cache.join(path);
+            fs::create_dir_all(link.parent().unwrap()).unwrap();
+            for target in [root.clone(), root.join("missing")] {
+                symlink(&target, &link).unwrap();
+                assert!(Cache::at(&cache, &root).is_none(), "{path} {target:?}");
+                assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+                fs::remove_file(&link).unwrap();
+            }
+            let outside = d.0.join("outside");
+            symlink(&outside, &link).unwrap();
+            assert!(Cache::at(&cache, &root).is_some(), "{path}");
+            fs::remove_file(&link).unwrap();
+            symlink(d.0.join("loop"), &link).unwrap();
+            symlink(&link, d.0.join("loop")).unwrap();
+            assert!(Cache::at(&cache, &root).is_none(), "{path}");
+            fs::remove_file(d.0.join("loop")).unwrap();
+            fs::remove_file(&link).unwrap();
+        }
+        assert!(Cache::at(&cache, &root).is_some());
     }
 
     #[test]
