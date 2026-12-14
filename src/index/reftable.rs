@@ -176,7 +176,11 @@ fn lookup(table: &[u8], wanted: &[u8]) -> Option<Option<Value>> {
         // Padding is optional on the last ref block, so stop if the next
         // section begins immediately, otherwise honor the declared alignment.
         base = if alignment != 0 && table.get(end) == Some(&0) {
-            end.checked_add(alignment - 1)? / alignment * alignment
+            let base = end.checked_add(alignment - 1)? / alignment * alignment;
+            if base > footer || table[end..base].iter().any(|byte| *byte != 0) {
+                return None;
+            }
+            base
         } else {
             end
         };
@@ -190,7 +194,47 @@ fn lookup(table: &[u8], wanted: &[u8]) -> Option<Option<Value>> {
 
 #[cfg(test)]
 mod tests {
-    use super::lookup;
+    use super::{Value, lookup};
+
+    fn aligned_table(padding: &[u8], second: bool) -> Vec<u8> {
+        let mut table = vec![0; 24];
+        table[..4].copy_from_slice(b"REFT");
+        table[4] = 1;
+        table[7] = 64;
+        table.extend_from_slice(&[b'r', 0, 0, 60, 0, 33, b'H', b'E', b'A', b'D', 0]);
+        table.extend_from_slice(&[0x11; 20]);
+        table.extend_from_slice(&[0, 0, 28, 0, 1]);
+        table.extend_from_slice(padding);
+        if second {
+            table.extend_from_slice(&[b'r', 0, 0, 44, 0, 97]);
+            table.extend_from_slice(b"refs/heads/z");
+            table.push(0);
+            table.extend_from_slice(&[0x22; 20]);
+            table.extend_from_slice(&[0, 0, 4, 0, 1]);
+            table.extend_from_slice(&[0; 20]);
+        }
+        table.extend_from_within(..24);
+        table.extend_from_slice(&[0; 44]);
+        table
+    }
+
+    #[test]
+    fn lookup_rejects_invalid_aligned_padding() {
+        for padding in [&[0, 0, 0][..], &[0, 0, 0x58, 0][..]] {
+            assert!(lookup(&aligned_table(padding, false), b"refs/heads/z").is_none());
+        }
+    }
+
+    #[test]
+    fn lookup_accepts_zero_aligned_padding() {
+        let table = aligned_table(&[0; 4], false);
+        assert!(matches!(lookup(&table, b"refs/heads/z"), Some(None)));
+        let table = aligned_table(&[0; 4], true);
+        assert!(
+            matches!(lookup(&table, b"refs/heads/z"), Some(Some(Value::Id(id))) if id == "2222222222222222222222222222222222222222")
+        );
+        assert!(matches!(lookup(&table, b"refs/heads/zz"), Some(None)));
+    }
 
     #[test]
     fn lookup_rejects_unknown_block_after_refs() {

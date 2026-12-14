@@ -1,0 +1,61 @@
+{
+  "correct": {
+    "files": {
+      "src/index/reftable.rs": {
+        "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -176,7 +176,11 @@\n         // Padding is optional on the last ref block, so stop if the next\n         // section begins immediately, otherwise honor the declared alignment.\n         base = if alignment != 0 && table.get(end) == Some(&0) {\n-            end.checked_add(alignment - 1)? / alignment * alignment\n+            let aligned = end.checked_add(alignment - 1)? / alignment * alignment;\n+            if aligned > footer || table[end..aligned].iter().any(|&byte| byte != 0) {\n+                return None;\n+            }\n+            aligned\n         } else {\n             end\n         };\n"
+      }
+    }
+  },
+  "wrong": [
+    {
+      "name": "Clamp the padding scan at the footer without rejecting overshoot",
+      "scenario": "Reject alignment that crosses the footer",
+      "step": "Then context-reftable-reject-invalid-padding: lookup of \"refs/heads/z\" reports \"unreadable\"",
+      "files": {
+        "src/index/reftable.rs": {
+          "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -177,7 +177,7 @@\n         // section begins immediately, otherwise honor the declared alignment.\n         base = if alignment != 0 && table.get(end) == Some(&0) {\n             let aligned = end.checked_add(alignment - 1)? / alignment * alignment;\n-            if aligned > footer || table[end..aligned].iter().any(|&byte| byte != 0) {\n+            if table[end..aligned.min(footer)].iter().any(|&byte| byte != 0) {\n                 return None;\n             }\n             aligned\n"
+        }
+      }
+    },
+    {
+      "name": "Trust the first zero byte without checking the rest",
+      "scenario": "Reject a nonzero byte inside padding",
+      "step": "Then context-reftable-reject-invalid-padding: lookup of \"refs/heads/z\" reports \"unreadable\"",
+      "files": {
+        "src/index/reftable.rs": {
+          "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -177,7 +177,7 @@\n         // section begins immediately, otherwise honor the declared alignment.\n         base = if alignment != 0 && table.get(end) == Some(&0) {\n             let aligned = end.checked_add(alignment - 1)? / alignment * alignment;\n-            if aligned > footer || table[end..aligned].iter().any(|&byte| byte != 0) {\n+            if aligned > footer {\n                 return None;\n             }\n             aligned\n"
+        }
+      }
+    },
+    {
+      "name": "Reject a padding boundary equal to the footer",
+      "scenario": "Accept zero padding ending exactly at the footer",
+      "step": "Then context-reftable-reject-invalid-padding: lookup of \"refs/heads/z\" reports \"absent\"",
+      "files": {
+        "src/index/reftable.rs": {
+          "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -177,7 +177,7 @@\n         // section begins immediately, otherwise honor the declared alignment.\n         base = if alignment != 0 && table.get(end) == Some(&0) {\n             let aligned = end.checked_add(alignment - 1)? / alignment * alignment;\n-            if aligned > footer || table[end..aligned].iter().any(|&byte| byte != 0) {\n+            if aligned >= footer || table[end..aligned].iter().any(|&byte| byte != 0) {\n                 return None;\n             }\n             aligned\n"
+        }
+      }
+    },
+    {
+      "name": "Treat padding before a subsequent ref block as the end of lookup",
+      "scenario": "Continue lookup after zero padding before the footer",
+      "step": "Then context-reftable-reject-invalid-padding: lookup of \"refs/heads/z\" reports \"id 2222222222222222222222222222222222222222\"",
+      "files": {
+        "src/index/reftable.rs": {
+          "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -180,6 +180,9 @@\n             if aligned > footer || table[end..aligned].iter().any(|&byte| byte != 0) {\n                 return None;\n             }\n+            if aligned < footer {\n+                return Some(None);\n+            }\n             aligned\n         } else {\n             end\n"
+        }
+      }
+    },
+    {
+      "name": "Treat a later block length as the absolute padding start",
+      "scenario": "Continue lookup after zero padding before the footer",
+      "step": "And context-reftable-reject-invalid-padding: lookup of \"refs/heads/zz\" reports \"absent\"",
+      "files": {
+        "src/index/reftable.rs": {
+          "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -177,7 +177,7 @@\n         // section begins immediately, otherwise honor the declared alignment.\n         base = if alignment != 0 && table.get(end) == Some(&0) {\n             let aligned = end.checked_add(alignment - 1)? / alignment * alignment;\n-            if aligned > footer || table[end..aligned].iter().any(|&byte| byte != 0) {\n+            if aligned > footer || table[len..aligned].iter().any(|&byte| byte != 0) {\n                 return None;\n             }\n             aligned\n"
+        }
+      }
+    }
+  ]
+}
