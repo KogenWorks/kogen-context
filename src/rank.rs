@@ -319,6 +319,16 @@ fn scan_line(text: &str, marker: &str, extension: &str, mut state: Scan) -> (boo
             if closed {
                 chars = literal;
             }
+        } else if php && c == '\'' {
+            let mut literal = chars.clone();
+            while let Some((_, ch)) = literal.next() {
+                if ch == '\\' {
+                    literal.next();
+                } else if ch == '\'' {
+                    chars = literal;
+                    break;
+                }
+            }
         } else if extension == "go" && c == '`' {
             state = Scan::GoRaw;
         } else if template && c == '`' {
@@ -939,6 +949,28 @@ mod tests {
             assert_eq!(kind(dash, " /* spin", "spin"), LineKind::Comment, "{dash}");
             assert_eq!(kind(dash, "* spin", "spin"), LineKind::Comment, "{dash}");
         }
+        for line in [
+            r"$x = 'https://example.test'; spin();",
+            r"$x = '#top'; spin();",
+            r"$x = 'it\'s //'; spin();",
+            r"$x = '#\\'; spin();",
+            r##"$x = "#top"; spin();"##,
+        ] {
+            assert_eq!(kind("php", line, "spin"), LineKind::Call, "{line}");
+        }
+        for line in [
+            r"$x = ' # spin();",
+            r"$x = ' # spin(); \'",
+            r"$x = 'url'; // spin();",
+            r"$x = 'url'; # spin();",
+        ] {
+            assert_eq!(kind("php", line, "spin"), LineKind::Comment, "{line}");
+        }
+        assert_eq!(
+            kind("swift", "let u = '//x'; spin(u)", "spin"),
+            LineKind::Comment
+        );
+        assert_eq!(kind("lua", "u = '--x'; spin(u)", "spin"), LineKind::Comment);
         assert_eq!(kind("php", "# spin", "spin"), LineKind::Comment);
         assert_eq!(kind("php", "$x = 1; # spin", "spin"), LineKind::Comment);
         assert_eq!(kind("php", "// spin", "spin"), LineKind::Comment);
