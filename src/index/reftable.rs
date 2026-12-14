@@ -124,6 +124,9 @@ fn lookup(table: &[u8], wanted: &[u8]) -> Option<Option<Value>> {
     let alignment = number(table.get(5..8)?)?;
     // The footer repeats the header and contains section offsets and CRC32.
     let footer = table.len().checked_sub(header + 44)?;
+    if table.get(footer..footer + header)? != table.get(..header)? {
+        return None;
+    }
     let mut base = 0usize;
     let mut pos = header;
     while pos < footer && *table.get(pos)? == b'r' {
@@ -180,4 +183,32 @@ fn lookup(table: &[u8], wanted: &[u8]) -> Option<Option<Value>> {
         pos = base;
     }
     Some(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::lookup;
+
+    #[test]
+    fn lookup_rejects_mismatched_footer_headers() {
+        for (version, header) in [(1, 24), (2, 28)] {
+            let mut table = vec![0; header * 2 + 44];
+            table[..4].copy_from_slice(b"REFT");
+            table[4] = version;
+            if version == 2 {
+                table[24..28].copy_from_slice(b"s256");
+            }
+            let (leading, footer) = table.split_at_mut(header);
+            footer[..header].copy_from_slice(leading);
+            assert!(matches!(lookup(&table, b"HEAD"), Some(None)));
+            for i in 0..header {
+                table[header + i] ^= 1;
+                assert!(
+                    lookup(&table, b"HEAD").is_none(),
+                    "version {version}, byte {i}"
+                );
+                table[header + i] ^= 1;
+            }
+        }
+    }
 }

@@ -1,0 +1,61 @@
+{
+  "correct": {
+    "files": {
+      "src/index/reftable.rs": {
+        "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -124,6 +124,9 @@\n     let alignment = number(table.get(5..8)?)?;\n     // The footer repeats the header and contains section offsets and CRC32.\n     let footer = table.len().checked_sub(header + 44)?;\n+    if table.get(footer..footer + header)? != table.get(..header)? {\n+        return None;\n+    }\n     let mut base = 0usize;\n     let mut pos = header;\n     while pos < footer && *table.get(pos)? == b'r' {\n"
+      }
+    }
+  },
+  "wrong": [
+    {
+      "name": "Compare footer magic instead of the full v1 header",
+      "scenario": "Validate the entire v1 footer header",
+      "step": "Then context-reftable-verify-footer-header: every corrupted table reports \"unresolved\" for HEAD",
+      "files": {
+        "src/index/reftable.rs": {
+          "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -124,7 +124,7 @@\n     let alignment = number(table.get(5..8)?)?;\n     // The footer repeats the header and contains section offsets and CRC32.\n     let footer = table.len().checked_sub(header + 44)?;\n-    if table.get(footer..footer + header)? != table.get(..header)? {\n+    if table.get(footer..footer + 4)? != table.get(..4)? {\n         return None;\n     }\n     let mut base = 0usize;\n"
+        }
+      }
+    },
+    {
+      "name": "Skip the last four bytes of the v2 header",
+      "scenario": "Validate the entire v2 footer header",
+      "step": "Then context-reftable-verify-footer-header: every corrupted table reports \"unresolved\" for HEAD",
+      "files": {
+        "src/index/reftable.rs": {
+          "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -124,7 +124,8 @@\n     let alignment = number(table.get(5..8)?)?;\n     // The footer repeats the header and contains section offsets and CRC32.\n     let footer = table.len().checked_sub(header + 44)?;\n-    if table.get(footer..footer + header)? != table.get(..header)? {\n+    let compared = header.min(24);\n+    if table.get(footer..footer + compared)? != table.get(..compared)? {\n         return None;\n     }\n     let mut base = 0usize;\n"
+        }
+      }
+    },
+    {
+      "name": "Treat a corrupt table as a missing key and use an older HEAD",
+      "scenario": "Validate the entire v2 footer header",
+      "step": "Then context-reftable-verify-footer-header: every corrupted table reports \"unresolved\" for HEAD",
+      "files": {
+        "src/index/reftable.rs": {
+          "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -125,7 +125,7 @@\n     // The footer repeats the header and contains section offsets and CRC32.\n     let footer = table.len().checked_sub(header + 44)?;\n     if table.get(footer..footer + header)? != table.get(..header)? {\n-        return None;\n+        return Some(None);\n     }\n     let mut base = 0usize;\n     let mut pos = header;\n"
+        }
+      }
+    },
+    {
+      "name": "Reject intact v1 tables",
+      "scenario": "Validate the entire v1 footer header",
+      "step": "Then context-reftable-verify-footer-header: an intact table resolves HEAD to the exact Git commit ID",
+      "files": {
+        "src/index/reftable.rs": {
+          "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -124,7 +124,7 @@\n     let alignment = number(table.get(5..8)?)?;\n     // The footer repeats the header and contains section offsets and CRC32.\n     let footer = table.len().checked_sub(header + 44)?;\n-    if table.get(footer..footer + header)? != table.get(..header)? {\n+    if header == 24 || table.get(footer..footer + header)? != table.get(..header)? {\n         return None;\n     }\n     let mut base = 0usize;\n"
+        }
+      }
+    },
+    {
+      "name": "Reject intact v2 tables",
+      "scenario": "Validate the entire v2 footer header",
+      "step": "Then context-reftable-verify-footer-header: an intact table resolves HEAD to the exact Git commit ID",
+      "files": {
+        "src/index/reftable.rs": {
+          "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -124,7 +124,7 @@\n     let alignment = number(table.get(5..8)?)?;\n     // The footer repeats the header and contains section offsets and CRC32.\n     let footer = table.len().checked_sub(header + 44)?;\n-    if table.get(footer..footer + header)? != table.get(..header)? {\n+    if header == 28 || table.get(footer..footer + header)? != table.get(..header)? {\n         return None;\n     }\n     let mut base = 0usize;\n"
+        }
+      }
+    }
+  ]
+}
