@@ -1,6 +1,7 @@
 //! The per-user cache directory of the index files and the atomic writes
 //! into it.
 
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fs;
 use std::io::Write;
@@ -33,19 +34,29 @@ pub fn cache_dir() -> Option<PathBuf> {
     .map(|base| base.join("kogen-context"))
 }
 
-/// `path` with symlinks resolved in its longest existing ancestor and the
-/// missing components appended.
 fn resolve(path: &Path) -> Option<PathBuf> {
     let mut missing: Vec<OsString> = Vec::new();
     let mut current = path.to_path_buf();
+    let mut links = HashSet::new();
     loop {
         if let Ok(mut resolved) = fs::canonicalize(&current) {
             resolved.extend(missing.iter().rev());
             return Some(resolved);
         }
-        missing.push(current.file_name()?.to_owned());
-        if !current.pop() {
-            return None;
+        if fs::symlink_metadata(&current)
+            .ok()
+            .is_some_and(|m| m.is_symlink())
+        {
+            let parent = fs::canonicalize(current.parent()?).ok()?;
+            if !links.insert(parent.join(current.file_name()?)) {
+                return None;
+            }
+            current = parent.join(fs::read_link(&current).ok()?);
+        } else {
+            missing.push(current.file_name()?.to_owned());
+            if !current.pop() {
+                return None;
+            }
         }
     }
 }
@@ -246,6 +257,43 @@ mod tests {
         // Nothing was created by locating the cache.
         assert!(!d.0.join("cache").exists());
         assert!(!root.join("cache").exists());
+    }
+
+    #[test]
+    fn repro_dangling_symlink_inside_root() {
+        let d = Dir::new("dangling-inside");
+        let root = d.0.join("app");
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(d.0.join("aliases")).unwrap();
+        std::os::unix::fs::symlink("app/missing", d.0.join("relative")).unwrap();
+        std::os::unix::fs::symlink(root.join("missing"), d.0.join("absolute")).unwrap();
+        std::os::unix::fs::symlink(d.0.join("aliases/second"), d.0.join("chain")).unwrap();
+        std::os::unix::fs::symlink("../app/missing", d.0.join("aliases/second")).unwrap();
+        for path in ["relative/kogen-context", "absolute", "chain/kogen-context"] {
+            assert!(Cache::at(&d.0.join(path), &root).is_none(), "{path}");
+        }
+        assert!(!root.join("missing").exists());
+    }
+
+    #[test]
+    fn dangling_symlink_outside_root_is_resolved() {
+        let d = Dir::new("dangling-outside");
+        let root = d.0.join("app");
+        fs::create_dir(&root).unwrap();
+        std::os::unix::fs::symlink("app2/missing", d.0.join("link")).unwrap();
+        let cache = Cache::at(&d.0.join("link/kogen-context"), &root).unwrap();
+        assert_eq!(cache.dir, d.0.join("app2/missing/kogen-context"));
+        assert!(!d.0.join("app2").exists());
+    }
+
+    #[test]
+    fn symlink_loop_is_refused() {
+        let d = Dir::new("loop");
+        let root = d.0.join("app");
+        fs::create_dir(&root).unwrap();
+        std::os::unix::fs::symlink("other", d.0.join("link")).unwrap();
+        std::os::unix::fs::symlink("link", d.0.join("other")).unwrap();
+        assert!(Cache::at(&d.0.join("link/kogen-context"), &root).is_none());
     }
 
     #[test]
