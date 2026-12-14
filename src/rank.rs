@@ -157,7 +157,13 @@ fn line_kind(
                 && !matches!(state, Scan::GoRaw | Scan::RustRaw(_) | Scan::Template)
                 && !(matches!(state, Scan::Block(_)) && trimmed.starts_with("*/"))
                 && !is_dereference_assignment(trimmed))
-                || scan_line(before, marker, extension, state).0))
+                || scan_line(before, marker, extension, state).0
+                || (extension == "lua"
+                    && line.match_indices("--[[").any(|(start, _)| {
+                        start <= at
+                            && at < start + 4
+                            && scan_line(&line[..start + 4], marker, extension, state).0
+                    }))))
     {
         return LineKind::Comment;
     }
@@ -214,6 +220,7 @@ fn python_comment(text: &str, triple: &mut Option<u8>) -> bool {
 enum Scan {
     Code,
     Block(usize),
+    LuaBlock,
     GoRaw,
     RustRaw(usize),
     Template,
@@ -241,6 +248,11 @@ fn scan_line(text: &str, marker: &str, extension: &str, mut state: Scan) -> (boo
                 chars.next();
             } else if rust && rest.starts_with("/*") {
                 state = Scan::Block(depth + 1);
+                chars.next();
+            }
+        } else if state == Scan::LuaBlock {
+            if rest.starts_with("]]") {
+                state = Scan::Code;
                 chars.next();
             }
         } else if state == Scan::GoRaw {
@@ -319,6 +331,8 @@ fn scan_line(text: &str, marker: &str, extension: &str, mut state: Scan) -> (boo
             if closed {
                 chars = literal;
             }
+        } else if extension == "lua" && c == '\'' && rest.contains("--[[") {
+            quote = Some(c);
         } else if php && c == '\'' {
             let mut literal = chars.clone();
             while let Some((_, ch)) = literal.next() {
@@ -335,6 +349,11 @@ fn scan_line(text: &str, marker: &str, extension: &str, mut state: Scan) -> (boo
             state = Scan::Template;
         } else if c == '"' || (template && c == '\'') {
             quote = Some(c);
+        } else if extension == "lua" && rest.starts_with("--[[") {
+            state = Scan::LuaBlock;
+            for _ in 0..3 {
+                chars.next();
+            }
         } else if rest.starts_with(marker) || (php && c == '#') {
             return (true, Scan::Code);
         } else if rest.starts_with("/*") {
@@ -342,7 +361,7 @@ fn scan_line(text: &str, marker: &str, extension: &str, mut state: Scan) -> (boo
             chars.next();
         }
     }
-    (matches!(state, Scan::Block(_)), state)
+    (matches!(state, Scan::Block(_) | Scan::LuaBlock), state)
 }
 
 fn is_dereference_assignment(trimmed: &str) -> bool {
@@ -701,6 +720,27 @@ mod tests {
 
     #[test]
     fn comments() {
+        assert_eq!(kind("lua", "--[[", "--[["), LineKind::Comment);
+        assert_eq!(kind("lua", "--[[", "[["), LineKind::Comment);
+        assert_eq!(kind("lua", "s = '--[[ spin()'", "spin"), LineKind::Call);
+        assert_eq!(kind("lua", "s = '--[['", "--[["), LineKind::Reference);
+        let state = scan_line("--[[", "--", "lua", Scan::Code).1;
+        assert_eq!(kind("lua", "--[[ spin()", "spin"), LineKind::Comment);
+        assert_eq!(
+            line_kind("lua", "spin()", 0, 4, None, state),
+            LineKind::Comment
+        );
+        assert_eq!(
+            line_kind("lua", "]] spin()", 3, 4, None, state),
+            LineKind::Call
+        );
+        assert!(scan_line("]]", "--", "lua", state).1 == Scan::Code);
+        for extension in ["sql", "hs"] {
+            assert!(scan_line("--[[", "--", extension, Scan::Code).1 == Scan::Code);
+        }
+        for line in ["s = \"--[[\"", "s = '--[['"] {
+            assert!(scan_line(line, "--", "lua", Scan::Code).1 == Scan::Code);
+        }
         for extension in ["py", "pyi"] {
             for delimiter in ["\"\"\"", "'''"] {
                 let mut state = None;
