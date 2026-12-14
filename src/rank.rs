@@ -464,7 +464,14 @@ fn is_definition(extension: &str, before: &str, after: &str) -> bool {
                 || (matches!(extension, "ex" | "exs")
                     && matches!(
                         keyword,
-                        "defp" | "defmodule" | "defmacro" | "defmacrop" | "defguard" | "defguardp"
+                        "defp"
+                            | "defmodule"
+                            | "defmacro"
+                            | "defmacrop"
+                            | "defguard"
+                            | "defguardp"
+                            | "defdelegate"
+                            | "defprotocol"
                     ))
         }
         && !after.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
@@ -1236,6 +1243,8 @@ mod tests {
                 "defmacrop",
                 "defguard",
                 "defguardp",
+                "defdelegate",
+                "defprotocol",
             ] {
                 let line = format!("{keyword} spin");
                 assert_eq!(
@@ -1265,6 +1274,8 @@ mod tests {
                 "defmacrop",
                 "defguard",
                 "defguardp",
+                "defdelegate",
+                "defprotocol",
             ] {
                 let line = format!("{keyword} spin");
                 assert_eq!(
