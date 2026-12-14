@@ -148,6 +148,9 @@ fn lookup(table: &[u8], wanted: &[u8]) -> Option<Option<Value>> {
             }
             name.truncate(prefix);
             name.extend_from_slice(suffix);
+            if name.is_empty() {
+                return None;
+            }
             let _update_delta = varint(&mut records)?;
             let value = match suffix_type & 7 {
                 0 => Value::Deleted,
@@ -161,6 +164,9 @@ fn lookup(table: &[u8], wanted: &[u8]) -> Option<Option<Value>> {
                 }
                 3 => {
                     let len = varint(&mut records)?;
+                    if len == 0 {
+                        return None;
+                    }
                     Value::Symbolic(take(&mut records, len)?.to_vec())
                 }
                 _ => return None,
@@ -219,6 +225,29 @@ mod tests {
         table.extend_from_within(..24);
         table.extend_from_slice(&[0; 44]);
         table
+    }
+
+    #[test]
+    fn lookup_rejects_empty_name() {
+        let mut table = vec![0; 24];
+        table[..4].copy_from_slice(b"REFT");
+        table[4] = 1;
+        table.extend_from_slice(&[b'r', 0, 0, 33, 0, 0, 0, 0, 0]);
+        table.extend_from_within(..24);
+        table.extend_from_slice(&[0; 44]);
+        assert!(lookup(&table, b"HEAD").is_none());
+    }
+
+    #[test]
+    fn lookup_rejects_empty_symbolic_target() {
+        let mut table = vec![0; 24];
+        table[..4].copy_from_slice(b"REFT");
+        table[4] = 1;
+        table.extend_from_slice(&[b'r', 0, 0, 38, 0, 35, b'H', b'E', b'A', b'D', 0, 0, 0, 0]);
+        table.extend_from_within(..24);
+        table.extend_from_slice(&[0; 44]);
+        assert!(lookup(&table, b"HEAD").is_none());
+        assert!(lookup(&table, b"refs/heads/z").is_none());
     }
 
     #[test]
