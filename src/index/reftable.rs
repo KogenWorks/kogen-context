@@ -20,8 +20,12 @@ impl Stack {
         // opening it. Retry the snapshot, never use an incomplete stack.
         for _ in 0..3 {
             let list = fs::read_to_string(dir.join("tables.list")).ok()?;
-            let tables: Result<Vec<_>, _> =
-                list.lines().map(|name| fs::read(dir.join(name))).collect();
+            let tables: Result<Vec<_>, _> = list
+                .lines()
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(|name| fs::read(dir.join(name)))
+                .collect();
             if let Ok(tables) = tables {
                 return Some(Self(tables));
             }

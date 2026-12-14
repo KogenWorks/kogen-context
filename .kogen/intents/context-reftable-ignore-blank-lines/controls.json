@@ -1,0 +1,61 @@
+{
+  "correct": {
+    "files": {
+      "src/index/reftable.rs": {
+        "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -20,8 +20,12 @@\n         // opening it. Retry the snapshot, never use an incomplete stack.\n         for _ in 0..3 {\n             let list = fs::read_to_string(dir.join(\"tables.list\")).ok()?;\n-            let tables: Result<Vec<_>, _> =\n-                list.lines().map(|name| fs::read(dir.join(name))).collect();\n+            let tables: Result<Vec<_>, _> = list\n+                .lines()\n+                .map(str::trim)\n+                .filter(|name| !name.is_empty())\n+                .map(|name| fs::read(dir.join(name)))\n+                .collect();\n             if let Ok(tables) = tables {\n                 return Some(Self(tables));\n             }\n"
+      }
+    }
+  },
+  "wrong": [
+    {
+      "name": "attempts to read an empty final line",
+      "scenario": "Appending a blank line preserves HEAD",
+      "step": "Then context-reftable-ignore-blank-lines: HEAD still resolves to that exact commit id",
+      "files": {
+        "src/index/reftable.rs": {
+          "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -23,7 +23,10 @@\n             let tables: Result<Vec<_>, _> = list\n                 .lines()\n                 .map(str::trim)\n-                .filter(|name| !name.is_empty())\n+                .enumerate()\n+                .filter_map(|(i, name)| {\n+                    (!name.is_empty() || i + 1 == list.lines().count()).then_some(name)\n+                })\n                 .map(|name| fs::read(dir.join(name)))\n                 .collect();\n             if let Ok(tables) = tables {\n"
+        }
+      }
+    },
+    {
+      "name": "only skips leading and trailing blank lines",
+      "scenario": "Interspersed blank and whitespace-only lines preserve HEAD",
+      "step": "Then context-reftable-ignore-blank-lines: HEAD still resolves to that exact commit id",
+      "files": {
+        "src/index/reftable.rs": {
+          "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -21,9 +21,8 @@\n         for _ in 0..3 {\n             let list = fs::read_to_string(dir.join(\"tables.list\")).ok()?;\n             let tables: Result<Vec<_>, _> = list\n-                .lines()\n+                .trim().lines()\n                 .map(str::trim)\n-                .filter(|name| !name.is_empty())\n                 .map(|name| fs::read(dir.join(name)))\n                 .collect();\n             if let Ok(tables) = tables {\n"
+        }
+      }
+    },
+    {
+      "name": "skips whitespace-only lines but reads untrimmed names",
+      "scenario": "CRLF and surrounding whitespace preserve HEAD",
+      "step": "Then context-reftable-ignore-blank-lines: HEAD still resolves to that exact commit id",
+      "files": {
+        "src/index/reftable.rs": {
+          "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -22,8 +22,7 @@\n             let list = fs::read_to_string(dir.join(\"tables.list\")).ok()?;\n             let tables: Result<Vec<_>, _> = list\n                 .lines()\n-                .map(str::trim)\n-                .filter(|name| !name.is_empty())\n+                .filter(|name| !name.trim().is_empty())\n                 .map(|name| fs::read(dir.join(name)))\n                 .collect();\n             if let Ok(tables) = tables {\n"
+        }
+      }
+    },
+    {
+      "name": "drops missing table errors from a partial stack",
+      "scenario": "A missing listed table leaves HEAD unresolved",
+      "step": "Then context-reftable-ignore-blank-lines: HEAD is unresolved",
+      "files": {
+        "src/index/reftable.rs": {
+          "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -24,7 +24,10 @@\n                 .lines()\n                 .map(str::trim)\n                 .filter(|name| !name.is_empty())\n-                .map(|name| fs::read(dir.join(name)))\n+                .filter_map(|name| match fs::read(dir.join(name)) {\n+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,\n+                    other => Some(other),\n+                })\n                 .collect();\n             if let Ok(tables) = tables {\n                 return Some(Self(tables));\n"
+        }
+      }
+    },
+    {
+      "name": "drops listed directories from a partial stack",
+      "scenario": "An unreadable listed table leaves HEAD unresolved",
+      "step": "Then context-reftable-ignore-blank-lines: HEAD is unresolved",
+      "files": {
+        "src/index/reftable.rs": {
+          "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -24,7 +24,9 @@\n                 .lines()\n                 .map(str::trim)\n                 .filter(|name| !name.is_empty())\n-                .map(|name| fs::read(dir.join(name)))\n+                .map(|name| dir.join(name))\n+                .filter(|entry| !entry.is_dir())\n+                .map(fs::read)\n                 .collect();\n             if let Ok(tables) = tables {\n                 return Some(Self(tables));\n"
+        }
+      }
+    }
+  ]
+}
