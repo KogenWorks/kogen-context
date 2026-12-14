@@ -145,7 +145,12 @@ fn line_kind(
         && if matches!(extension, "py" | "pyi") {
             python_comment(before, &mut python_quote)
         } else {
-            has_marker_outside_string(before, marker, matches!(extension, "sh" | "bash" | "zsh"))
+            has_marker_outside_string(
+                before,
+                marker,
+                matches!(extension, "sh" | "bash" | "zsh"),
+                matches!(extension, "ex" | "exs"),
+            )
         })
         || (marker != "#"
             && ((trimmed.starts_with('*')
@@ -340,7 +345,10 @@ fn is_dereference_assignment(trimmed: &str) -> bool {
 
 /// Whether `marker` occurs outside a quoted string. Backslashes escape the
 /// following character inside either enabled kind of string.
-fn has_marker_outside_string(text: &str, marker: &str, shell: bool) -> bool {
+fn has_marker_outside_string(text: &str, marker: &str, shell: bool, elixir: bool) -> bool {
+    if elixir {
+        return elixir_comment(text);
+    }
     let mut quote = None;
     let mut escaped = false;
     for (index, c) in text.char_indices() {
@@ -361,6 +369,57 @@ fn has_marker_outside_string(text: &str, marker: &str, shell: bool) -> bool {
                     .ends_with(|c| is_blank(c) || matches!(c, ';' | '&' | '|' | '(' | ')')))
         {
             return true;
+        }
+    }
+    false
+}
+
+fn elixir_comment(text: &str) -> bool {
+    let mut chars = text.char_indices();
+    while let Some((index, c)) = chars.next() {
+        let end = match c {
+            '#' => return true,
+            '?' if !text[..index].ends_with(|c: char| c.is_alphanumeric() || c == '_') => {
+                if let Some((_, '\\')) = chars.next() {
+                    chars.next();
+                }
+                continue;
+            }
+            '"' | '\'' => c,
+            '~' => {
+                let mut sigil = chars.clone();
+                if !sigil.next().is_some_and(|(_, c)| c.is_ascii_alphabetic()) {
+                    continue;
+                }
+                let Some((_, start)) = sigil.next() else {
+                    continue;
+                };
+                let end = match start {
+                    '/' | '|' | '"' | '\'' => start,
+                    '(' => ')',
+                    '{' => '}',
+                    '[' => ']',
+                    '<' => '>',
+                    _ => continue,
+                };
+                while let Some((_, ch)) = sigil.next() {
+                    if ch == '\\' {
+                        sigil.next();
+                    } else if ch == end {
+                        chars = sigil;
+                        break;
+                    }
+                }
+                continue;
+            }
+            _ => continue,
+        };
+        while let Some((_, ch)) = chars.next() {
+            if ch == '\\' {
+                chars.next();
+            } else if ch == end {
+                break;
+            }
         }
     }
     false
@@ -981,6 +1040,45 @@ mod tests {
         for extension in ["go", "c"] {
             let state = scan_line("/* outer /* inner */", "//", extension, Scan::Code).1;
             assert!(state == Scan::Code, "{extension}");
+        }
+    }
+
+    #[test]
+    fn elixir_literals_before_calls_and_comments() {
+        for ext in ["ex", "exs"] {
+            for value in [
+                r"?#",
+                r#"?""#,
+                r"?'",
+                r"?\#",
+                r"~r/#/",
+                r"~s(#)",
+                r"~c[#]",
+                r"~w{#}",
+                r"~s<#>",
+                r"~S|#|",
+                r##"~s"#""##,
+                r"~s'#'",
+                r"~r/\/#/",
+            ] {
+                let line = format!("if ch == {value}, do: spin(rest)");
+                assert_eq!(kind(ext, &line, "spin"), LineKind::Call, "{line}");
+                let line = format!("x = {value} # spin(rest)");
+                assert_eq!(kind(ext, &line, "spin"), LineKind::Comment, "{line}");
+            }
+            assert_eq!(
+                kind(ext, "Regex.match?(~r/#/, s) && spin(s)", "spin"),
+                LineKind::Call
+            );
+            assert_eq!(kind(ext, "ready?# spin()", "spin"), LineKind::Comment);
+            for line in ["x = ~r/# spin()", "x = ~s(# spin()"] {
+                assert_eq!(kind(ext, line, "spin"), LineKind::Comment, "{line}");
+            }
+        }
+        for ext in ["rb", "pl", "r"] {
+            for line in ["x = ?# spin()", "x = ~r/#/; spin()"] {
+                assert_eq!(kind(ext, line, "spin"), LineKind::Comment, "{ext}: {line}");
+            }
         }
     }
 
