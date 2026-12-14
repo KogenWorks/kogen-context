@@ -70,4 +70,19 @@ fn read_head_normalizes_reftable_list_and_requires_every_table() {
         fs::write(&list, format!("{original}{name}\n")).unwrap();
         assert_eq!(git::read_head(&git_dir), None, "{name}");
     }
+
+    fs::write(&list, &original).unwrap();
+    git(&["pack-refs", "--all"]);
+    let packed = fs::read_to_string(&list).unwrap();
+    assert_eq!(git::read_head(&git_dir), Some(expected.clone()));
+    let table = dir.join(packed.trim());
+    fs::create_dir(dir.join("sub")).unwrap();
+    let outside = git_dir.join("outside.ref");
+    let nested = dir.join("sub/table.ref");
+    fs::copy(&table, &outside).unwrap();
+    fs::copy(&table, &nested).unwrap();
+    for name in ["../outside.ref", "sub/table.ref", outside.to_str().unwrap()] {
+        fs::write(&list, format!("{packed}{name}\n")).unwrap();
+        assert_eq!(git::read_head(&git_dir), None, "{name}");
+    }
 }

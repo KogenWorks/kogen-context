@@ -1,0 +1,81 @@
+{
+  "correct": {
+    "files": {
+      "src/index/reftable.rs": {
+        "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -20,10 +20,16 @@\n         // opening it. Retry the snapshot, never use an incomplete stack.\n         for _ in 0..3 {\n             let list = fs::read_to_string(dir.join(\"tables.list\")).ok()?;\n-            let tables: Result<Vec<_>, _> = list\n-                .lines()\n-                .map(str::trim)\n-                .filter(|name| !name.is_empty())\n+            let names = list.lines().map(str::trim).filter(|name| !name.is_empty());\n+            if names.clone().any(|name| {\n+                let mut components = Path::new(name).components();\n+                name.contains(['/', '\\\\'])\n+                    || !matches!(components.next(), Some(std::path::Component::Normal(_)))\n+                    || components.next().is_some()\n+            }) {\n+                return None;\n+            }\n+            let tables: Result<Vec<_>, _> = names\n                 .map(|name| fs::read(dir.join(name)))\n                 .collect();\n             if let Ok(tables) = tables {\n"
+      }
+    }
+  },
+  "wrong": [
+    {
+      "name": "Allow paths beginning with parent traversal",
+      "scenario": "Reject a parent-relative table path",
+      "step": "Then context-reftable-list-path-guard-v2: HEAD is unresolved",
+      "files": {
+        "src/index/reftable.rs": {
+          "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -22,6 +22,9 @@\n             let list = fs::read_to_string(dir.join(\"tables.list\")).ok()?;\n             let names = list.lines().map(str::trim).filter(|name| !name.is_empty());\n             if names.clone().any(|name| {\n+                if name.starts_with(\"../\") {\n+                    return false;\n+                }\n                 let mut components = Path::new(name).components();\n                 name.contains(['/', '\\\\'])\n                     || !matches!(components.next(), Some(std::path::Component::Normal(_)))\n"
+        }
+      }
+    },
+    {
+      "name": "Allow nested relative paths inside reftable",
+      "scenario": "Reject a nested table path",
+      "step": "Then context-reftable-list-path-guard-v2: HEAD is unresolved",
+      "files": {
+        "src/index/reftable.rs": {
+          "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -22,6 +22,9 @@\n             let list = fs::read_to_string(dir.join(\"tables.list\")).ok()?;\n             let names = list.lines().map(str::trim).filter(|name| !name.is_empty());\n             if names.clone().any(|name| {\n+                if name.contains('/') && !name.contains('\\\\') && name.split('/').all(|part| !matches!(part, \"\" | \".\" | \"..\")) {\n+                    return false;\n+                }\n                 let mut components = Path::new(name).components();\n                 name.contains(['/', '\\\\'])\n                     || !matches!(components.next(), Some(std::path::Component::Normal(_)))\n"
+        }
+      }
+    },
+    {
+      "name": "Allow absolute paths",
+      "scenario": "Reject an absolute table path",
+      "step": "Then context-reftable-list-path-guard-v2: HEAD is unresolved",
+      "files": {
+        "src/index/reftable.rs": {
+          "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -22,6 +22,9 @@\n             let list = fs::read_to_string(dir.join(\"tables.list\")).ok()?;\n             let names = list.lines().map(str::trim).filter(|name| !name.is_empty());\n             if names.clone().any(|name| {\n+                if Path::new(name).is_absolute() {\n+                    return false;\n+                }\n                 let mut components = Path::new(name).components();\n                 name.contains(['/', '\\\\'])\n                     || !matches!(components.next(), Some(std::path::Component::Normal(_)))\n"
+        }
+      }
+    },
+    {
+      "name": "Treat a backslash as an ordinary character",
+      "scenario": "Reject a backslash in a listed name",
+      "step": "Then context-reftable-list-path-guard-v2: HEAD is unresolved",
+      "files": {
+        "src/index/reftable.rs": {
+          "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -23,7 +23,7 @@\n             let names = list.lines().map(str::trim).filter(|name| !name.is_empty());\n             if names.clone().any(|name| {\n                 let mut components = Path::new(name).components();\n-                name.contains(['/', '\\\\'])\n+                name.contains('/')\n                     || !matches!(components.next(), Some(std::path::Component::Normal(_)))\n                     || components.next().is_some()\n             }) {\n"
+        }
+      }
+    },
+    {
+      "name": "Skip current-directory entries",
+      "scenario": "A current-directory entry invalidates the whole list",
+      "step": "Then context-reftable-list-path-guard-v2: HEAD is unresolved",
+      "files": {
+        "src/index/reftable.rs": {
+          "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -20,7 +20,7 @@\n         // opening it. Retry the snapshot, never use an incomplete stack.\n         for _ in 0..3 {\n             let list = fs::read_to_string(dir.join(\"tables.list\")).ok()?;\n-            let names = list.lines().map(str::trim).filter(|name| !name.is_empty());\n+            let names = list.lines().map(str::trim).filter(|name| !name.is_empty() && *name != \".\");\n             if names.clone().any(|name| {\n                 let mut components = Path::new(name).components();\n                 name.contains(['/', '\\\\'])\n"
+        }
+      }
+    },
+    {
+      "name": "Skip parent-directory entries",
+      "scenario": "A parent-directory entry invalidates the whole list",
+      "step": "Then context-reftable-list-path-guard-v2: HEAD is unresolved",
+      "files": {
+        "src/index/reftable.rs": {
+          "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -20,7 +20,7 @@\n         // opening it. Retry the snapshot, never use an incomplete stack.\n         for _ in 0..3 {\n             let list = fs::read_to_string(dir.join(\"tables.list\")).ok()?;\n-            let names = list.lines().map(str::trim).filter(|name| !name.is_empty());\n+            let names = list.lines().map(str::trim).filter(|name| !name.is_empty() && *name != \"..\");\n             if names.clone().any(|name| {\n                 let mut components = Path::new(name).components();\n                 name.contains(['/', '\\\\'])\n"
+        }
+      }
+    },
+    {
+      "name": "Remove whitespace normalization",
+      "scenario": "Preserve plain names with padding and blank lines",
+      "step": "Then context-reftable-list-path-guard-v2: HEAD still resolves to the exact Git commit id",
+      "files": {
+        "src/index/reftable.rs": {
+          "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -20,7 +20,7 @@\n         // opening it. Retry the snapshot, never use an incomplete stack.\n         for _ in 0..3 {\n             let list = fs::read_to_string(dir.join(\"tables.list\")).ok()?;\n-            let names = list.lines().map(str::trim).filter(|name| !name.is_empty());\n+            let names = list.lines().filter(|name| !name.is_empty());\n             if names.clone().any(|name| {\n                 let mut components = Path::new(name).components();\n                 name.contains(['/', '\\\\'])\n"
+        }
+      }
+    }
+  ]
+}
