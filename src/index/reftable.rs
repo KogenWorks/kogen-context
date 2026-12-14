@@ -143,6 +143,16 @@ fn lookup(table: &[u8], wanted: &[u8]) -> Option<Option<Value>> {
         let restarts = number(table.get(end - 2..end)?)?;
         let records_end = end.checked_sub(restarts.checked_mul(3)?.checked_add(2)?)?;
         let mut records = table.get(pos + 4..records_end)?;
+        let mut previous = None;
+        for bytes in table.get(records_end..end - 2)?.as_chunks::<3>().0 {
+            let offset = number(bytes)?;
+            if !(pos - base + 4..records_end - base).contains(&offset)
+                || previous.is_some_and(|prev| offset <= prev)
+            {
+                return None;
+            }
+            previous = Some(offset);
+        }
         let mut name = Vec::new();
         while !records.is_empty() {
             let prefix = usize::try_from(varint(&mut records)?).ok()?;
@@ -245,6 +255,57 @@ mod tests {
         let header = table[..24].to_vec();
         table[footer..footer + 24].copy_from_slice(&header);
         table
+    }
+
+    #[test]
+    fn lookup_validates_restart_offsets() {
+        for offset in [10u32, 27, 55, 999, 65564] {
+            let mut table = aligned_table(&[], false);
+            table[55..58].copy_from_slice(&offset.to_be_bytes()[1..]);
+            assert!(lookup(&table, b"HEAD").is_none(), "offset {offset}");
+        }
+        for offset in [28u32, 54] {
+            let mut table = aligned_table(&[], false);
+            table[55..58].copy_from_slice(&offset.to_be_bytes()[1..]);
+            assert!(
+                matches!(lookup(&table, b"HEAD"), Some(Some(Value::Id(id))) if id == "1111111111111111111111111111111111111111")
+            );
+        }
+        for offsets in [[28, 28], [29, 28]] {
+            let mut table = aligned_table(&[], false);
+            table.splice(55..58, [0, 0, offsets[0], 0, 0, offsets[1]]);
+            table[27] = 63;
+            table[62] = 2;
+            assert!(lookup(&table, b"HEAD").is_none());
+        }
+    }
+
+    #[test]
+    fn lookup_accepts_multiple_and_zero_restarts() {
+        for offsets in [&[28, 54][..], &[][..]] {
+            let mut table = aligned_table(&[], false);
+            let mut bytes = Vec::new();
+            for offset in offsets {
+                bytes.extend_from_slice(&[0, 0, *offset]);
+            }
+            table.splice(55..60, bytes.into_iter().chain([0, offsets.len() as u8]));
+            table[27] = (57 + offsets.len() * 3) as u8;
+            assert!(
+                matches!(lookup(&table, b"HEAD"), Some(Some(Value::Id(id))) if id == "1111111111111111111111111111111111111111")
+            );
+        }
+        for offsets in [&[4, 38][..], &[][..]] {
+            let mut table = aligned_table(&[0; 4], true);
+            let mut bytes = Vec::new();
+            for offset in offsets {
+                bytes.extend_from_slice(&[0, 0, *offset]);
+            }
+            table.splice(103..108, bytes.into_iter().chain([0, offsets.len() as u8]));
+            table[67] = (41 + offsets.len() * 3) as u8;
+            assert!(
+                matches!(lookup(&table, b"refs/heads/z"), Some(Some(Value::Id(id))) if id == "2222222222222222222222222222222222222222")
+            );
+        }
     }
 
     #[test]

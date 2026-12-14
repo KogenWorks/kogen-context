@@ -1,0 +1,81 @@
+{
+  "correct": {
+    "files": {
+      "src/index/reftable.rs": {
+        "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -143,6 +143,16 @@\n         let restarts = number(table.get(end - 2..end)?)?;\n         let records_end = end.checked_sub(restarts.checked_mul(3)?.checked_add(2)?)?;\n         let mut records = table.get(pos + 4..records_end)?;\n+        let mut previous = None;\n+        for entry in table.get(records_end..end - 2)?.chunks_exact(3) {\n+            let offset = number(entry)?;\n+            if !(pos - base + 4..records_end - base).contains(&offset)\n+                || previous.is_some_and(|last| offset <= last)\n+            {\n+                return None;\n+            }\n+            previous = Some(offset);\n+        }\n         let mut name = Vec::new();\n         while !records.is_empty() {\n             let prefix = usize::try_from(varint(&mut records)?).ok()?;\n"
+      }
+    }
+  },
+  "wrong": [
+    {
+      "name": "ignore lower bound",
+      "scenario": "Reject the byte immediately before the first block record region",
+      "step": "Then context-reftable-validate-restart-offsets: lookup of \"HEAD\" reports \"unreadable\"",
+      "files": {
+        "src/index/reftable.rs": {
+          "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -146,7 +146,7 @@\n         let mut previous = None;\n         for entry in table.get(records_end..end - 2)?.chunks_exact(3) {\n             let offset = number(entry)?;\n-            if !(pos - base + 4..records_end - base).contains(&offset)\n+            if !(0..records_end - base).contains(&offset)\n                 || previous.is_some_and(|last| offset <= last)\n             {\n                 return None;\n"
+        }
+      }
+    },
+    {
+      "name": "allow upper edge",
+      "scenario": "Reject the first byte of the restart table",
+      "step": "Then context-reftable-validate-restart-offsets: lookup of \"HEAD\" reports \"unreadable\"",
+      "files": {
+        "src/index/reftable.rs": {
+          "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -146,7 +146,7 @@\n         let mut previous = None;\n         for entry in table.get(records_end..end - 2)?.chunks_exact(3) {\n             let offset = number(entry)?;\n-            if !(pos - base + 4..records_end - base).contains(&offset)\n+            if !(pos - base + 4..=records_end - base).contains(&offset)\n                 || previous.is_some_and(|last| offset <= last)\n             {\n                 return None;\n"
+        }
+      }
+    },
+    {
+      "name": "allow equal offsets",
+      "scenario": "Reject duplicate in-range offsets even for a first-record hit",
+      "step": "Then context-reftable-validate-restart-offsets: lookup of \"HEAD\" reports \"unreadable\"",
+      "files": {
+        "src/index/reftable.rs": {
+          "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -147,7 +147,7 @@\n         for entry in table.get(records_end..end - 2)?.chunks_exact(3) {\n             let offset = number(entry)?;\n             if !(pos - base + 4..records_end - base).contains(&offset)\n-                || previous.is_some_and(|last| offset <= last)\n+                || previous.is_some_and(|last| offset < last)\n             {\n                 return None;\n             }\n"
+        }
+      }
+    },
+    {
+      "name": "reject only equal offsets",
+      "scenario": "Reject decreasing in-range offsets in an aligned block",
+      "step": "Then context-reftable-validate-restart-offsets: lookup of \"refs/heads/y\" reports \"unreadable\"",
+      "files": {
+        "src/index/reftable.rs": {
+          "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -147,7 +147,7 @@\n         for entry in table.get(records_end..end - 2)?.chunks_exact(3) {\n             let offset = number(entry)?;\n             if !(pos - base + 4..records_end - base).contains(&offset)\n-                || previous.is_some_and(|last| offset <= last)\n+                || previous.is_some_and(|last| offset == last)\n             {\n                 return None;\n             }\n"
+        }
+      }
+    },
+    {
+      "name": "ignore the high byte",
+      "scenario": "Reject an offset whose high byte puts it past the records",
+      "step": "Then context-reftable-validate-restart-offsets: lookup of \"HEAD\" reports \"unreadable\"",
+      "files": {
+        "src/index/reftable.rs": {
+          "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -145,7 +145,7 @@\n         let mut records = table.get(pos + 4..records_end)?;\n         let mut previous = None;\n         for entry in table.get(records_end..end - 2)?.chunks_exact(3) {\n-            let offset = number(entry)?;\n+            let offset = number(&entry[1..])?;\n             if !(pos - base + 4..records_end - base).contains(&offset)\n                 || previous.is_some_and(|last| offset <= last)\n             {\n"
+        }
+      }
+    },
+    {
+      "name": "check later blocks in file coordinates",
+      "scenario": "Resolve refs in an aligned block with increasing offsets",
+      "step": "Then context-reftable-validate-restart-offsets: lookup of \"refs/heads/z\" reports \"id 2222222222222222222222222222222222222222\"",
+      "files": {
+        "src/index/reftable.rs": {
+          "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -146,7 +146,7 @@\n         let mut previous = None;\n         for entry in table.get(records_end..end - 2)?.chunks_exact(3) {\n             let offset = number(entry)?;\n-            if !(pos - base + 4..records_end - base).contains(&offset)\n+            if !(pos + 4..records_end).contains(&offset)\n                 || previous.is_some_and(|last| offset <= last)\n             {\n                 return None;\n"
+        }
+      }
+    },
+    {
+      "name": "reject empty restart lists",
+      "scenario": "Resolve an aligned block with no restarts",
+      "step": "Then context-reftable-validate-restart-offsets: lookup of \"refs/heads/z\" reports \"id 2222222222222222222222222222222222222222\"",
+      "files": {
+        "src/index/reftable.rs": {
+          "patch": "--- a/src/index/reftable.rs\n+++ b/src/index/reftable.rs\n@@ -143,6 +143,9 @@\n         let restarts = number(table.get(end - 2..end)?)?;\n         let records_end = end.checked_sub(restarts.checked_mul(3)?.checked_add(2)?)?;\n         let mut records = table.get(pos + 4..records_end)?;\n+        if restarts == 0 {\n+            return None;\n+        }\n         let mut previous = None;\n         for entry in table.get(records_end..end - 2)?.chunks_exact(3) {\n             let offset = number(entry)?;\n"
+        }
+      }
+    }
+  ]
+}
