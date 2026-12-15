@@ -79,6 +79,7 @@ release_pipeline() {
     host_platform
 
     TMP=$(mktemp -d "${TMPDIR:-/tmp}/kogen-context-release.XXXXXX") || fail "cannot create a temporary directory"
+    TMP=$(cd "$TMP" && pwd) || fail "cannot enter the temporary directory"
     git -C "$REPO" archive --format=tar -o "$TMP/tree.tar" "$COMMIT" >&2 || fail "cannot export $COMMIT"
     for side in a b; do
         mkdir -p "$TMP/$side/kogen-context" || fail "cannot create $TMP/$side/kogen-context"
