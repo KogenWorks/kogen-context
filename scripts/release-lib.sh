@@ -22,10 +22,14 @@ cleanup() {
 
 sha256_of() {
     if command -v sha256sum >/dev/null 2>&1; then
-        sha256sum "$1" | cut -d ' ' -f 1 | tr 'A-F' 'a-f'
+        hash=$(sha256sum < "$1") || return 1
+    elif command -v shasum >/dev/null 2>&1; then
+        hash=$(shasum -a 256 < "$1") || return 1
     else
-        shasum -a 256 "$1" | cut -d ' ' -f 1 | tr 'A-F' 'a-f'
+        echo "no SHA-256 tool found" >&2
+        return 1
     fi
+    printf '%s\n' "$hash" | cut -d ' ' -f 1 | tr 'A-F' 'a-f'
 }
 
 host_platform() {
@@ -103,5 +107,5 @@ release_pipeline() {
     TEST_BINARY=$BINARY
     run_cargo test --locked --offline --test corpus || fail "fixture tests failed for $COMMIT"
 
-    CHECKSUM=$(sha256_of "$BINARY")
+    CHECKSUM=$(sha256_of "$BINARY") || fail "cannot hash binary"
 }
