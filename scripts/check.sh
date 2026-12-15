@@ -7,7 +7,8 @@ fi
 
 for command do
     case $command in
-        *[!\ ]*) ;;
+        *[!' 	
+']*) ;;
         *)
             printf 'usage: scripts/check.sh COMMAND...\n' >&2
             exit 2
