@@ -1,0 +1,49 @@
+{
+  "correct": {
+    "files": {
+      "scripts/check.sh": "#!/bin/sh\n# Run each command argument, showing only failures before the final summary.\nif [ \"$#\" -eq 0 ]; then\n    printf '%s\\n' 'usage: scripts/check.sh COMMAND...' >&2\n    exit 2\nfi\n\nwork=$(mktemp -d) || exit 1\ntrap 'rm -rf \"$work\"' EXIT\ntrap 'exit 1' HUP INT TERM\n\nstatus=0\nfor command do\n    if sh -c \"$command\" > \"$work/output\" 2>&1; then\n        printf 'PASS %s\\n' \"$command\" >> \"$work/summary\"\n    else\n        status=1\n        printf '== FAIL %s\\n' \"$command\"\n        cat \"$work/output\"\n        printf '\\n'\n        printf 'FAIL %s\\n' \"$command\" >> \"$work/summary\"\n    fi\ndone\n\nprintf 'check summary:\\n'\ncat \"$work/summary\"\nexit \"$status\"\n"
+    }
+  },
+  "wrong": [
+    {
+      "name": "empty invocation exits zero",
+      "scenario": "No commands",
+      "step": "Then context-check-sh-reject-no-args: the process has the following result and leaves no temporary directory",
+      "files": {
+        "scripts/check.sh": "#!/bin/sh\n# Run each command argument, showing only failures before the final summary.\nif [ \"$#\" -eq 0 ]; then\n    printf '%s\\n' 'usage: scripts/check.sh COMMAND...' >&2\n    exit 0\nfi\n\nwork=$(mktemp -d) || exit 1\ntrap 'rm -rf \"$work\"' EXIT\ntrap 'exit 1' HUP INT TERM\n\nstatus=0\nfor command do\n    if sh -c \"$command\" > \"$work/output\" 2>&1; then\n        printf 'PASS %s\\n' \"$command\" >> \"$work/summary\"\n    else\n        status=1\n        printf '== FAIL %s\\n' \"$command\"\n        cat \"$work/output\"\n        printf '\\n'\n        printf 'FAIL %s\\n' \"$command\" >> \"$work/summary\"\n    fi\ndone\n\nprintf 'check summary:\\n'\ncat \"$work/summary\"\nexit \"$status\"\n"
+      }
+    },
+    {
+      "name": "empty invocation prints usage on stdout instead of stderr",
+      "scenario": "No commands",
+      "step": "Then context-check-sh-reject-no-args: the process has the following result and leaves no temporary directory",
+      "files": {
+        "scripts/check.sh": "#!/bin/sh\n# Run each command argument, showing only failures before the final summary.\nif [ \"$#\" -eq 0 ]; then\n    printf '%s\\n' 'usage: scripts/check.sh COMMAND...'\n    exit 2\nfi\n\nwork=$(mktemp -d) || exit 1\ntrap 'rm -rf \"$work\"' EXIT\ntrap 'exit 1' HUP INT TERM\n\nstatus=0\nfor command do\n    if sh -c \"$command\" > \"$work/output\" 2>&1; then\n        printf 'PASS %s\\n' \"$command\" >> \"$work/summary\"\n    else\n        status=1\n        printf '== FAIL %s\\n' \"$command\"\n        cat \"$work/output\"\n        printf '\\n'\n        printf 'FAIL %s\\n' \"$command\" >> \"$work/summary\"\n    fi\ndone\n\nprintf 'check summary:\\n'\ncat \"$work/summary\"\nexit \"$status\"\n"
+      }
+    },
+    {
+      "name": "empty invocation leaks a directory",
+      "scenario": "No commands",
+      "step": "Then context-check-sh-reject-no-args: the process has the following result and leaves no temporary directory",
+      "files": {
+        "scripts/check.sh": "#!/bin/sh\n# Run each command argument, showing only failures before the final summary.\nif [ \"$#\" -eq 0 ]; then\n    printf '%s\\n' 'usage: scripts/check.sh COMMAND...' >&2\n    mktemp -d >/dev/null || exit 1\n    exit 2\nfi\n\nwork=$(mktemp -d) || exit 1\ntrap 'rm -rf \"$work\"' EXIT\ntrap 'exit 1' HUP INT TERM\n\nstatus=0\nfor command do\n    if sh -c \"$command\" > \"$work/output\" 2>&1; then\n        printf 'PASS %s\\n' \"$command\" >> \"$work/summary\"\n    else\n        status=1\n        printf '== FAIL %s\\n' \"$command\"\n        cat \"$work/output\"\n        printf '\\n'\n        printf 'FAIL %s\\n' \"$command\" >> \"$work/summary\"\n    fi\ndone\n\nprintf 'check summary:\\n'\ncat \"$work/summary\"\nexit \"$status\"\n"
+      }
+    },
+    {
+      "name": "a passing invocation leaks a directory",
+      "scenario": "One passing command",
+      "step": "Then context-check-sh-reject-no-args: the process has the following result and leaves no temporary directory",
+      "files": {
+        "scripts/check.sh": "#!/bin/sh\n# Run each command argument, showing only failures before the final summary.\nif [ \"$#\" -eq 0 ]; then\n    printf '%s\\n' 'usage: scripts/check.sh COMMAND...' >&2\n    exit 2\nfi\n\nwork=$(mktemp -d) || exit 1\nif [ \"$#\" -ne 1 ]; then\n    trap 'rm -rf \"$work\"' EXIT\nfi\ntrap 'exit 1' HUP INT TERM\n\nstatus=0\nfor command do\n    if sh -c \"$command\" > \"$work/output\" 2>&1; then\n        printf 'PASS %s\\n' \"$command\" >> \"$work/summary\"\n    else\n        status=1\n        printf '== FAIL %s\\n' \"$command\"\n        cat \"$work/output\"\n        printf '\\n'\n        printf 'FAIL %s\\n' \"$command\" >> \"$work/summary\"\n    fi\ndone\n\nprintf 'check summary:\\n'\ncat \"$work/summary\"\nexit \"$status\"\n"
+      }
+    },
+    {
+      "name": "a failing invocation leaks a directory",
+      "scenario": "One passing and one failing command",
+      "step": "Then context-check-sh-reject-no-args: the process has the following result and leaves no temporary directory",
+      "files": {
+        "scripts/check.sh": "#!/bin/sh\n# Run each command argument, showing only failures before the final summary.\nif [ \"$#\" -eq 0 ]; then\n    printf '%s\\n' 'usage: scripts/check.sh COMMAND...' >&2\n    exit 2\nfi\n\nwork=$(mktemp -d) || exit 1\ntrap 'if [ \"$status\" -eq 0 ]; then rm -rf \"$work\"; fi' EXIT\ntrap 'exit 1' HUP INT TERM\n\nstatus=0\nfor command do\n    if sh -c \"$command\" > \"$work/output\" 2>&1; then\n        printf 'PASS %s\\n' \"$command\" >> \"$work/summary\"\n    else\n        status=1\n        printf '== FAIL %s\\n' \"$command\"\n        cat \"$work/output\"\n        printf '\\n'\n        printf 'FAIL %s\\n' \"$command\" >> \"$work/summary\"\n    fi\ndone\n\nprintf 'check summary:\\n'\ncat \"$work/summary\"\nexit \"$status\"\n"
+      }
+    }
+  ]
+}

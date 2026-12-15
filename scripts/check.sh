@@ -1,5 +1,10 @@
 #!/bin/sh
 # Run each command argument, showing only failures before the final summary.
+if [ "$#" -eq 0 ]; then
+    printf 'usage: scripts/check.sh COMMAND...\n' >&2
+    exit 2
+fi
+
 work=$(mktemp -d) || exit 1
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
