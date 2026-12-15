@@ -1,0 +1,81 @@
+{
+  "correct": {
+    "files": {
+      "scripts/crane-bench.sh": {
+        "patch": "--- a/scripts/crane-bench.sh\n+++ b/scripts/crane-bench.sh\n@@ -26,7 +26,7 @@\n TMP=\n \n fail() {\n-    echo \"$SCRIPT: $1\" >&2\n+    printf '%s\\n' \"$SCRIPT: $1\" >&2\n     exit 1\n }\n \n@@ -38,14 +38,15 @@\n trap cleanup EXIT\n trap 'exit 1' HUP INT TERM\n \n-for tool in git rg tar python3; do\n-    command -v \"$tool\" >/dev/null 2>&1 || fail \"$tool is needed and was not found\"\n-done\n case $BINARY in\n /*) ;;\n *) BINARY=$(pwd)/$BINARY ;;\n esac\n [ -x \"$BINARY\" ] && [ -f \"$BINARY\" ] || fail \"$BINARY is not an executable file\"\n+\n+for tool in git rg tar python3; do\n+    command -v \"$tool\" >/dev/null 2>&1 || fail \"$tool is needed and was not found\"\n+done\n \n TMP=$(mktemp -d) || fail \"cannot create a temporary directory\"\n TMP=$(cd \"$TMP\" && pwd) || fail \"cannot enter the temporary directory\"\n"
+      }
+    }
+  },
+  "wrong": [
+    {
+      "name": "Expand backslash escapes in failures",
+      "scenario": "Preserve the backslash in the reported missing binary",
+      "step": "Then context-crane-bench-preserve-diagnostic-escapes: it exits 1 with exactly this line on stderr",
+      "files": {
+        "scripts/crane-bench.sh": {
+          "patch": "--- a/scripts/crane-bench.sh\n+++ b/scripts/crane-bench.sh\n@@ -26,7 +26,7 @@\n TMP=\n \n fail() {\n-    printf '%s\\n' \"$SCRIPT: $1\" >&2\n+    echo \"$SCRIPT: $1\" >&2\n     exit 1\n }\n \n"
+        }
+      }
+    },
+    {
+      "name": "Check tools before rejecting BINARY",
+      "scenario": "Reject an invalid binary before the missing tool",
+      "step": "Then context-crane-bench-preserve-diagnostic-escapes: it exits 1 with exactly this line on stderr",
+      "files": {
+        "scripts/crane-bench.sh": {
+          "patch": "--- a/scripts/crane-bench.sh\n+++ b/scripts/crane-bench.sh\n@@ -38,15 +38,14 @@\n trap cleanup EXIT\n trap 'exit 1' HUP INT TERM\n \n+for tool in git rg tar python3; do\n+    command -v \"$tool\" >/dev/null 2>&1 || fail \"$tool is needed and was not found\"\n+done\n case $BINARY in\n /*) ;;\n *) BINARY=$(pwd)/$BINARY ;;\n esac\n [ -x \"$BINARY\" ] && [ -f \"$BINARY\" ] || fail \"$BINARY is not an executable file\"\n-\n-for tool in git rg tar python3; do\n-    command -v \"$tool\" >/dev/null 2>&1 || fail \"$tool is needed and was not found\"\n-done\n \n TMP=$(mktemp -d) || fail \"cannot create a temporary directory\"\n TMP=$(cd \"$TMP\" && pwd) || fail \"cannot enter the temporary directory\"\n"
+        }
+      }
+    },
+    {
+      "name": "Skip the executable bit check",
+      "scenario": "Reject an invalid binary before the missing tool",
+      "step": "Then context-crane-bench-preserve-diagnostic-escapes: it exits 1 with exactly this line on stderr",
+      "files": {
+        "scripts/crane-bench.sh": {
+          "patch": "--- a/scripts/crane-bench.sh\n+++ b/scripts/crane-bench.sh\n@@ -42,7 +42,7 @@\n /*) ;;\n *) BINARY=$(pwd)/$BINARY ;;\n esac\n-[ -x \"$BINARY\" ] && [ -f \"$BINARY\" ] || fail \"$BINARY is not an executable file\"\n+[ -f \"$BINARY\" ] || fail \"$BINARY is not an executable file\"\n \n for tool in git rg tar python3; do\n     command -v \"$tool\" >/dev/null 2>&1 || fail \"$tool is needed and was not found\"\n"
+        }
+      }
+    },
+    {
+      "name": "Treat an empty argument as a usage error",
+      "scenario": "Reject an invalid binary before the missing tool",
+      "step": "Then context-crane-bench-preserve-diagnostic-escapes: it exits 1 with exactly this line on stderr",
+      "files": {
+        "scripts/crane-bench.sh": {
+          "patch": "--- a/scripts/crane-bench.sh\n+++ b/scripts/crane-bench.sh\n@@ -22,6 +22,7 @@\n     exit 2\n fi\n BINARY=$1\n+[ -n \"$BINARY\" ] || exit 2\n \n TMP=\n \n"
+        }
+      }
+    },
+    {
+      "name": "Omit the python3 prerequisite",
+      "scenario": "Reject a missing tool with a valid binary without fetching Crane or writing outside TMPDIR",
+      "step": "Then context-crane-bench-preserve-diagnostic-escapes: it exits 1 with exactly this line on stderr",
+      "files": {
+        "scripts/crane-bench.sh": {
+          "patch": "--- a/scripts/crane-bench.sh\n+++ b/scripts/crane-bench.sh\n@@ -44,7 +44,7 @@\n esac\n [ -x \"$BINARY\" ] && [ -f \"$BINARY\" ] || fail \"$BINARY is not an executable file\"\n \n-for tool in git rg tar python3; do\n+for tool in git rg tar; do\n     command -v \"$tool\" >/dev/null 2>&1 || fail \"$tool is needed and was not found\"\n done\n \n"
+        }
+      }
+    },
+    {
+      "name": "Fetch Crane before checking all prerequisites",
+      "scenario": "Reject a missing tool with a valid binary without fetching Crane or writing outside TMPDIR",
+      "step": "And context-crane-bench-preserve-diagnostic-escapes: it neither fetches Crane nor writes outside its temporary directory",
+      "files": {
+        "scripts/crane-bench.sh": {
+          "patch": "--- a/scripts/crane-bench.sh\n+++ b/scripts/crane-bench.sh\n@@ -44,6 +44,7 @@\n esac\n [ -x \"$BINARY\" ] && [ -f \"$BINARY\" ] || fail \"$BINARY is not an executable file\"\n \n+git fetch \"$REMOTE\" >/dev/null 2>&1\n for tool in git rg tar python3; do\n     command -v \"$tool\" >/dev/null 2>&1 || fail \"$tool is needed and was not found\"\n done\n"
+        }
+      }
+    },
+    {
+      "name": "Write in the caller directory before checking tools",
+      "scenario": "Reject a missing tool with a valid binary without fetching Crane or writing outside TMPDIR",
+      "step": "And context-crane-bench-preserve-diagnostic-escapes: it neither fetches Crane nor writes outside its temporary directory",
+      "files": {
+        "scripts/crane-bench.sh": {
+          "patch": "--- a/scripts/crane-bench.sh\n+++ b/scripts/crane-bench.sh\n@@ -44,6 +44,7 @@\n esac\n [ -x \"$BINARY\" ] && [ -f \"$BINARY\" ] || fail \"$BINARY is not an executable file\"\n \n+: > ./crane-bench.side-effect\n for tool in git rg tar python3; do\n     command -v \"$tool\" >/dev/null 2>&1 || fail \"$tool is needed and was not found\"\n done\n"
+        }
+      }
+    }
+  ]
+}
