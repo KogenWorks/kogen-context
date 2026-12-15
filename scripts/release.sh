@@ -10,8 +10,8 @@ if [ "$#" -ne 1 ]; then
 fi
 tag=$1
 case $tag in
-'' | *[!A-Za-z0-9._-]*)
-    echo "$SCRIPT: tag name must match [A-Za-z0-9._-]+: $tag" >&2
+'' | . | .. | *[!A-Za-z0-9._-]*)
+    printf '%s: tag name must match [A-Za-z0-9._-]+: %s\n' "$SCRIPT" "$tag" >&2
     exit 1
     ;;
 esac

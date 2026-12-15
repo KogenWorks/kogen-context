@@ -10,7 +10,7 @@
 TMP=
 
 fail() {
-    echo "$SCRIPT: $1" >&2
+    printf '%s: %s\n' "$SCRIPT" "$1" >&2
     exit 1
 }
 
