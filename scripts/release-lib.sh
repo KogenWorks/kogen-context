@@ -29,7 +29,13 @@ sha256_of() {
         echo "no SHA-256 tool found" >&2
         return 1
     fi
-    printf '%s\n' "$hash" | cut -d ' ' -f 1 | tr 'A-F' 'a-f'
+    printf '%s\n' "$hash" | LC_ALL=C awk '
+        match($0, /[^[:space:]]+/) { hash = substr($0, RSTART, RLENGTH); exit }
+        END {
+            if (length(hash) != 64 || hash ~ /[^0-9A-Fa-f]/) exit 1
+            print tolower(hash)
+        }
+    '
 }
 
 host_platform() {
