@@ -19,7 +19,7 @@ BINARY=$1
 TMP=
 
 fail() {
-    echo "$SCRIPT: $1" >&2
+    printf '%s: %s\n' "$SCRIPT" "$1" >&2
     exit 1
 }
 
@@ -30,6 +30,16 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
+
+case $BINARY in
+/*) ;;
+*) BINARY=$(pwd)/$BINARY ;;
+esac
+[ -x "$BINARY" ] && [ -f "$BINARY" ] || fail "$BINARY is not an executable file"
+
+for tool in git tar python3; do
+    command -v "$tool" >/dev/null 2>&1 || fail "$tool is needed and was not found"
+done
 
 TMP=$(mktemp -d) || fail "cannot create a temporary directory"
 TMP=$(cd "$TMP" && pwd) || fail "cannot enter the temporary directory"

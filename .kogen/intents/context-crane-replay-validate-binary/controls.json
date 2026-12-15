@@ -1,0 +1,81 @@
+{
+  "correct": {
+    "files": {
+      "scripts/crane-replay.sh": {
+        "patch": "--- a/scripts/crane-replay.sh\n+++ b/scripts/crane-replay.sh\n@@ -19,7 +19,7 @@\n TMP=\n \n fail() {\n-    echo \"$SCRIPT: $1\" >&2\n+    printf '%s: %s\\n' \"$SCRIPT\" \"$1\" >&2\n     exit 1\n }\n \n@@ -30,6 +30,16 @@\n }\n trap cleanup EXIT\n trap 'exit 1' HUP INT TERM\n+\n+case $BINARY in\n+/*) ;;\n+*) BINARY=$(pwd)/$BINARY ;;\n+esac\n+[ -f \"$BINARY\" ] && [ -x \"$BINARY\" ] || fail \"$BINARY is not an executable file\"\n+\n+for tool in git tar python3; do\n+    command -v \"$tool\" >/dev/null 2>&1 || fail \"$tool is needed and was not found\"\n+done\n \n TMP=$(mktemp -d) || fail \"cannot create a temporary directory\"\n TMP=$(cd \"$TMP\" && pwd) || fail \"cannot enter the temporary directory\"\n"
+      }
+    }
+  },
+  "wrong": [
+    {
+      "name": "Allow a binary path that does not exist",
+      "scenario": "Reject the reported nonexistent binary",
+      "step": "Then context-crane-replay-validate-binary: replay exits 1 with \"crane-replay.sh: /nonexistent/binary is not an executable file\" on stderr and never invokes git",
+      "files": {
+        "scripts/crane-replay.sh": {
+          "patch": "--- a/scripts/crane-replay.sh\n+++ b/scripts/crane-replay.sh\n@@ -35,7 +35,7 @@\n /*) ;;\n *) BINARY=$(pwd)/$BINARY ;;\n esac\n-[ -f \"$BINARY\" ] && [ -x \"$BINARY\" ] || fail \"$BINARY is not an executable file\"\n+[ ! -e \"$BINARY\" ] || { [ -f \"$BINARY\" ] && [ -x \"$BINARY\" ] || fail \"$BINARY is not an executable file\"; }\n \n for tool in git tar python3; do\n     command -v \"$tool\" >/dev/null 2>&1 || fail \"$tool is needed and was not found\"\n"
+        }
+      }
+    },
+    {
+      "name": "Allow a regular file without execute permission",
+      "scenario": "Reject a non-executable regular file",
+      "step": "Then context-crane-replay-validate-binary: replay exits 1 with \"crane-replay.sh: <resolved-binary> is not an executable file\" on stderr and never invokes git",
+      "files": {
+        "scripts/crane-replay.sh": {
+          "patch": "--- a/scripts/crane-replay.sh\n+++ b/scripts/crane-replay.sh\n@@ -35,7 +35,7 @@\n /*) ;;\n *) BINARY=$(pwd)/$BINARY ;;\n esac\n-[ -f \"$BINARY\" ] && [ -x \"$BINARY\" ] || fail \"$BINARY is not an executable file\"\n+[ -f \"$BINARY\" ] || fail \"$BINARY is not an executable file\"\n \n for tool in git tar python3; do\n     command -v \"$tool\" >/dev/null 2>&1 || fail \"$tool is needed and was not found\"\n"
+        }
+      }
+    },
+    {
+      "name": "Allow an executable directory",
+      "scenario": "Reject a directory",
+      "step": "Then context-crane-replay-validate-binary: replay exits 1 with \"crane-replay.sh: <resolved-binary> is not an executable file\" on stderr and never invokes git",
+      "files": {
+        "scripts/crane-replay.sh": {
+          "patch": "--- a/scripts/crane-replay.sh\n+++ b/scripts/crane-replay.sh\n@@ -35,7 +35,7 @@\n /*) ;;\n *) BINARY=$(pwd)/$BINARY ;;\n esac\n-[ -f \"$BINARY\" ] && [ -x \"$BINARY\" ] || fail \"$BINARY is not an executable file\"\n+[ -x \"$BINARY\" ] || fail \"$BINARY is not an executable file\"\n \n for tool in git tar python3; do\n     command -v \"$tool\" >/dev/null 2>&1 || fail \"$tool is needed and was not found\"\n"
+        }
+      }
+    },
+    {
+      "name": "Validate an absolute path but invoke the original relative argument",
+      "scenario": "Invoke the relative binary from the caller directory",
+      "step": "Then context-crane-replay-validate-binary: replay exits 0 and invokes the file by its resolved absolute path with argument \"request\"",
+      "files": {
+        "scripts/crane-replay.sh": {
+          "patch": "--- a/scripts/crane-replay.sh\n+++ b/scripts/crane-replay.sh\n@@ -40,6 +40,7 @@\n for tool in git tar python3; do\n     command -v \"$tool\" >/dev/null 2>&1 || fail \"$tool is needed and was not found\"\n done\n+BINARY=$1\n \n TMP=$(mktemp -d) || fail \"cannot create a temporary directory\"\n TMP=$(cd \"$TMP\" && pwd) || fail \"cannot enter the temporary directory\"\n"
+        }
+      }
+    },
+    {
+      "name": "Omit the git preflight",
+      "scenario": "Reject missing git before repository setup",
+      "step": "Then context-crane-replay-validate-binary: replay exits 1 with \"crane-replay.sh: git is needed and was not found\" on stderr and never invokes git",
+      "files": {
+        "scripts/crane-replay.sh": {
+          "patch": "--- a/scripts/crane-replay.sh\n+++ b/scripts/crane-replay.sh\n@@ -37,7 +37,7 @@\n esac\n [ -f \"$BINARY\" ] && [ -x \"$BINARY\" ] || fail \"$BINARY is not an executable file\"\n \n-for tool in git tar python3; do\n+for tool in tar python3; do\n     command -v \"$tool\" >/dev/null 2>&1 || fail \"$tool is needed and was not found\"\n done\n \n"
+        }
+      }
+    },
+    {
+      "name": "Omit the tar preflight",
+      "scenario": "Reject missing tar before repository setup",
+      "step": "Then context-crane-replay-validate-binary: replay exits 1 with \"crane-replay.sh: tar is needed and was not found\" on stderr and never invokes git",
+      "files": {
+        "scripts/crane-replay.sh": {
+          "patch": "--- a/scripts/crane-replay.sh\n+++ b/scripts/crane-replay.sh\n@@ -37,7 +37,7 @@\n esac\n [ -f \"$BINARY\" ] && [ -x \"$BINARY\" ] || fail \"$BINARY is not an executable file\"\n \n-for tool in git tar python3; do\n+for tool in git python3; do\n     command -v \"$tool\" >/dev/null 2>&1 || fail \"$tool is needed and was not found\"\n done\n \n"
+        }
+      }
+    },
+    {
+      "name": "Omit the python3 preflight",
+      "scenario": "Reject missing python3 before repository setup",
+      "step": "Then context-crane-replay-validate-binary: replay exits 1 with \"crane-replay.sh: python3 is needed and was not found\" on stderr and never invokes git",
+      "files": {
+        "scripts/crane-replay.sh": {
+          "patch": "--- a/scripts/crane-replay.sh\n+++ b/scripts/crane-replay.sh\n@@ -37,7 +37,7 @@\n esac\n [ -f \"$BINARY\" ] && [ -x \"$BINARY\" ] || fail \"$BINARY is not an executable file\"\n \n-for tool in git tar python3; do\n+for tool in git tar; do\n     command -v \"$tool\" >/dev/null 2>&1 || fail \"$tool is needed and was not found\"\n done\n \n"
+        }
+      }
+    }
+  ]
+}
