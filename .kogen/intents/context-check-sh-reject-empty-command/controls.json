@@ -1,0 +1,57 @@
+{
+  "correct": {
+    "files": {
+      "scripts/check.sh": "#!/bin/sh\n# Run each command argument, showing only failures before the final summary.\nif [ \"$#\" -eq 0 ]; then\n    printf 'usage: scripts/check.sh COMMAND...\\n' >&2\n    exit 2\nfi\n\nfor candidate do\n    case \"$candidate\" in\n        *[!\\ ]*) ;;\n        *)\n            printf 'usage: scripts/check.sh COMMAND...\\n' >&2\n            exit 2\n            ;;\n    esac\ndone\n\nwork=$(mktemp -d) || exit 1\ntrap 'rm -rf \"$work\"' EXIT\ntrap 'exit 1' HUP INT TERM\n\nstatus=0\nfor command do\n    if sh -c \"$command\" > \"$work/output\" 2>&1; then\n        printf 'PASS %s\\n' \"$command\" >> \"$work/summary\"\n    else\n        status=1\n        printf '== FAIL %s\\n' \"$command\"\n        cat \"$work/output\"\n        printf '\\n'\n        printf 'FAIL %s\\n' \"$command\" >> \"$work/summary\"\n    fi\ndone\n\nprintf 'check summary:\\n'\ncat \"$work/summary\"\nexit \"$status\"\n"
+    }
+  },
+  "wrong": [
+    {
+      "name": "treats a sole empty argument as passing",
+      "scenario": "An empty command argument is a usage error",
+      "step": "Then context-check-sh-reject-empty-command: the invocation has this exact result",
+      "files": {
+        "scripts/check.sh": "#!/bin/sh\n# Run each command argument, showing only failures before the final summary.\nif [ \"$#\" -eq 0 ]; then\n    printf 'usage: scripts/check.sh COMMAND...\\n' >&2\n    exit 2\nfi\n\nif [ \"$#\" -ne 1 ] || [ -n \"$1\" ]; then\n    for candidate do\n        case \"$candidate\" in\n            *[!\\ ]*) ;;\n            *)\n                printf 'usage: scripts/check.sh COMMAND...\\n' >&2\n                exit 2\n                ;;\n        esac\n    done\nfi\n\nwork=$(mktemp -d) || exit 1\ntrap 'rm -rf \"$work\"' EXIT\ntrap 'exit 1' HUP INT TERM\n\nstatus=0\nfor command do\n    if sh -c \"$command\" > \"$work/output\" 2>&1; then\n        printf 'PASS %s\\n' \"$command\" >> \"$work/summary\"\n    else\n        status=1\n        printf '== FAIL %s\\n' \"$command\"\n        cat \"$work/output\"\n        printf '\\n'\n        printf 'FAIL %s\\n' \"$command\" >> \"$work/summary\"\n    fi\ndone\n\nprintf 'check summary:\\n'\ncat \"$work/summary\"\nexit \"$status\"\n"
+      }
+    },
+    {
+      "name": "validates only the last argument",
+      "scenario": "A leading spaces-only command is a usage error",
+      "step": "Then context-check-sh-reject-empty-command: the invocation has this exact result",
+      "files": {
+        "scripts/check.sh": "#!/bin/sh\n# Run each command argument, showing only failures before the final summary.\nif [ \"$#\" -eq 0 ]; then\n    printf 'usage: scripts/check.sh COMMAND...\\n' >&2\n    exit 2\nfi\n\nfor candidate do :; done\nfor candidate in \"$candidate\"; do\n    case \"$candidate\" in\n        *[!\\ ]*) ;;\n        *)\n            printf 'usage: scripts/check.sh COMMAND...\\n' >&2\n            exit 2\n            ;;\n    esac\ndone\n\nwork=$(mktemp -d) || exit 1\ntrap 'rm -rf \"$work\"' EXIT\ntrap 'exit 1' HUP INT TERM\n\nstatus=0\nfor command do\n    if sh -c \"$command\" > \"$work/output\" 2>&1; then\n        printf 'PASS %s\\n' \"$command\" >> \"$work/summary\"\n    else\n        status=1\n        printf '== FAIL %s\\n' \"$command\"\n        cat \"$work/output\"\n        printf '\\n'\n        printf 'FAIL %s\\n' \"$command\" >> \"$work/summary\"\n    fi\ndone\n\nprintf 'check summary:\\n'\ncat \"$work/summary\"\nexit \"$status\"\n"
+      }
+    },
+    {
+      "name": "validates only the first argument",
+      "scenario": "A trailing spaces-only command is a usage error",
+      "step": "Then context-check-sh-reject-empty-command: the invocation has this exact result",
+      "files": {
+        "scripts/check.sh": "#!/bin/sh\n# Run each command argument, showing only failures before the final summary.\nif [ \"$#\" -eq 0 ]; then\n    printf 'usage: scripts/check.sh COMMAND...\\n' >&2\n    exit 2\nfi\n\nfor candidate in \"$1\"; do\n    case \"$candidate\" in\n        *[!\\ ]*) ;;\n        *)\n            printf 'usage: scripts/check.sh COMMAND...\\n' >&2\n            exit 2\n            ;;\n    esac\ndone\n\nwork=$(mktemp -d) || exit 1\ntrap 'rm -rf \"$work\"' EXIT\ntrap 'exit 1' HUP INT TERM\n\nstatus=0\nfor command do\n    if sh -c \"$command\" > \"$work/output\" 2>&1; then\n        printf 'PASS %s\\n' \"$command\" >> \"$work/summary\"\n    else\n        status=1\n        printf '== FAIL %s\\n' \"$command\"\n        cat \"$work/output\"\n        printf '\\n'\n        printf 'FAIL %s\\n' \"$command\" >> \"$work/summary\"\n    fi\ndone\n\nprintf 'check summary:\\n'\ncat \"$work/summary\"\nexit \"$status\"\n"
+      }
+    },
+    {
+      "name": "runs an earlier command before rejecting an empty argument",
+      "scenario": "A trailing empty command prevents earlier commands from running",
+      "step": "Then context-check-sh-reject-empty-command: the invocation has this exact result",
+      "files": {
+        "scripts/check.sh": "#!/bin/sh\n# Run each command argument, showing only failures before the final summary.\nif [ \"$#\" -eq 0 ]; then\n    printf 'usage: scripts/check.sh COMMAND...\\n' >&2\n    exit 2\nfi\n\nwork=$(mktemp -d) || exit 1\ntrap 'rm -rf \"$work\"' EXIT\ntrap 'exit 1' HUP INT TERM\n\nstatus=0\nfor command do\n    case \"$command\" in\n        *[!\\ ]*) ;;\n        *)\n            printf 'usage: scripts/check.sh COMMAND...\\n' >&2\n            exit 2\n            ;;\n    esac\n    if sh -c \"$command\" > \"$work/output\" 2>&1; then\n        printf 'PASS %s\\n' \"$command\" >> \"$work/summary\"\n    else\n        status=1\n        printf '== FAIL %s\\n' \"$command\"\n        cat \"$work/output\"\n        printf '\\n'\n        printf 'FAIL %s\\n' \"$command\" >> \"$work/summary\"\n    fi\ndone\n\nprintf 'check summary:\\n'\ncat \"$work/summary\"\nexit \"$status\"\n"
+      }
+    },
+    {
+      "name": "omits the summary heading on success",
+      "scenario": "Existing no-argument, passing and mixed results stay unchanged",
+      "step": "Then context-check-sh-reject-empty-command: the invocation has this exact result",
+      "files": {
+        "scripts/check.sh": "#!/bin/sh\n# Run each command argument, showing only failures before the final summary.\nif [ \"$#\" -eq 0 ]; then\n    printf 'usage: scripts/check.sh COMMAND...\\n' >&2\n    exit 2\nfi\n\nfor candidate do\n    case \"$candidate\" in\n        *[!\\ ]*) ;;\n        *)\n            printf 'usage: scripts/check.sh COMMAND...\\n' >&2\n            exit 2\n            ;;\n    esac\ndone\n\nwork=$(mktemp -d) || exit 1\ntrap 'rm -rf \"$work\"' EXIT\ntrap 'exit 1' HUP INT TERM\n\nstatus=0\nfor command do\n    if sh -c \"$command\" > \"$work/output\" 2>&1; then\n        printf 'PASS %s\\n' \"$command\" >> \"$work/summary\"\n    else\n        status=1\n        printf '== FAIL %s\\n' \"$command\"\n        cat \"$work/output\"\n        printf '\\n'\n        printf 'FAIL %s\\n' \"$command\" >> \"$work/summary\"\n    fi\ndone\n\n[ \"$status\" -eq 0 ] || printf 'check summary:\\n'\ncat \"$work/summary\"\nexit \"$status\"\n"
+      }
+    },
+    {
+      "name": "drops the blank line after the failed command output",
+      "scenario": "Existing no-argument, passing and mixed results stay unchanged",
+      "step": "Then context-check-sh-reject-empty-command: the invocation has this exact result",
+      "files": {
+        "scripts/check.sh": "#!/bin/sh\n# Run each command argument, showing only failures before the final summary.\nif [ \"$#\" -eq 0 ]; then\n    printf 'usage: scripts/check.sh COMMAND...\\n' >&2\n    exit 2\nfi\n\nfor candidate do\n    case \"$candidate\" in\n        *[!\\ ]*) ;;\n        *)\n            printf 'usage: scripts/check.sh COMMAND...\\n' >&2\n            exit 2\n            ;;\n    esac\ndone\n\nwork=$(mktemp -d) || exit 1\ntrap 'rm -rf \"$work\"' EXIT\ntrap 'exit 1' HUP INT TERM\n\nstatus=0\nfor command do\n    if sh -c \"$command\" > \"$work/output\" 2>&1; then\n        printf 'PASS %s\\n' \"$command\" >> \"$work/summary\"\n    else\n        status=1\n        printf '== FAIL %s\\n' \"$command\"\n        cat \"$work/output\"\n        printf 'FAIL %s\\n' \"$command\" >> \"$work/summary\"\n    fi\ndone\n\nprintf 'check summary:\\n'\ncat \"$work/summary\"\nexit \"$status\"\n"
+      }
+    }
+  ]
+}

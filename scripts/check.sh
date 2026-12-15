@@ -5,6 +5,16 @@ if [ "$#" -eq 0 ]; then
     exit 2
 fi
 
+for command do
+    case $command in
+        *[!\ ]*) ;;
+        *)
+            printf 'usage: scripts/check.sh COMMAND...\n' >&2
+            exit 2
+            ;;
+    esac
+done
+
 work=$(mktemp -d) || exit 1
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
