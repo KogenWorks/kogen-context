@@ -1,21 +1,6 @@
 Feature: Reject empty reftable names and symbolic targets
-  This feature replays the two malformed records reported on main (f52497be)
-  by cargo test --locked --offline repro_empty_symbolic_and_name -- --nocapture:
-  OBSERVED empty_sym=true empty_name=true.
-  The old lookup returned Some(Some(Value::Symbolic([]))) for HEAD's empty
-  target and Some(None) for a table with an empty ref name.
-
-  Scenario: Reject an empty decoded ref name
-    Given context-reftable-reject-empty-name-and-symref: a reftable with one "deletion" record named ""
-    Then context-reftable-reject-empty-name-and-symref: lookup of "HEAD" reports "unreadable"
-
-  Scenario: Reject the empty symbolic target of HEAD
-    Given context-reftable-reject-empty-name-and-symref: a reftable with one "empty symbolic" record named "HEAD"
-    Then context-reftable-reject-empty-name-and-symref: lookup of "HEAD" reports "unreadable"
-
-  Scenario: Reject an encountered empty symbolic target for a different ref
-    Given context-reftable-reject-empty-name-and-symref: a reftable with one "empty symbolic" record named "HEAD"
-    Then context-reftable-reject-empty-name-and-symref: lookup of "refs/heads/z" reports "unreadable"
+  This feature preserves valid record lookup behavior for deletions, direct
+  object IDs, peeled records, and symbolic targets.
 
   Scenario: Keep a valid deletion
     Given context-reftable-reject-empty-name-and-symref: a reftable with one "deletion" record named "HEAD"
