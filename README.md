@@ -7,7 +7,7 @@ Kogen Context is a standalone CLI for coding agents. Give it a checkout and an e
 Install from source with Git, [rustup](https://rustup.rs/) and a system linker (for example, Xcode Command Line Tools on macOS or a C toolchain on Linux). Run these commands in the environment where your agent will work.
 
 ```sh
-git clone https://github.com/KogenAI/kogen-context.git
+git clone https://github.com/KogenWorks/kogen-context.git
 cd kogen-context
 rustup toolchain install --no-self-update
 cargo install --locked --path .
