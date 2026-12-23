@@ -1,0 +1,13 @@
+{
+  "deferred": "The whole implementation is the exact protected replacement of one step file, and a control may not write files of the steps directory. No other file can make either scenario pass or fail.",
+  "unproven": [
+    {
+      "scenario": "Earlier Intents pass together and the changed checkouts are removed",
+      "needs": "features/steps/search-reports-directory-traversal-errors__steps.js"
+    },
+    {
+      "scenario": "No bounded-read scenario fails in the hook of another Intent",
+      "needs": "features/steps/search-reports-directory-traversal-errors__steps.js"
+    }
+  ]
+}

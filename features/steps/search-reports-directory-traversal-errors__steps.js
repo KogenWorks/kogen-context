@@ -70,7 +70,7 @@ if (require.main === module) {
   });
 
   After(function () {
-    if (!this.root) return;
+    if (!this.restore) return;
     try {
       for (const [file, mode] of this.restore) fs.chmodSync(file, mode);
     } finally {
