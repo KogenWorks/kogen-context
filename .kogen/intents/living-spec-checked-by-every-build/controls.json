@@ -1,0 +1,17 @@
+{
+  "deferred": "The implementation adds nine files under spec/ (exceeding the 8-file control limit), requires executable mode 0755 on spec/check.sh, and relies on the protected replacement of .kogen/project.yaml.",
+  "unproven": [
+    {
+      "scenario": "Project configuration registers the spec check and README documents it",
+      "needs": ".kogen/project.yaml"
+    },
+    {
+      "scenario": "Living spec script is executable, runs offline, and passes all 25 scenarios",
+      "needs": ".kogen/project.yaml"
+    },
+    {
+      "scenario": "Living spec runner fails on parse errors, missing Then, and unbound steps",
+      "needs": ".kogen/project.yaml"
+    }
+  ]
+}
